@@ -8,3 +8,45 @@
 
 .map-page-grid{grid-template-columns:minmax(0,2fr) minmax(240px,1fr)}
 @media(max-width:850px){.map-page-grid{grid-template-columns:1fr}}
+
+/* Authentication Modal Styles */
+.auth-tabs {
+  display: flex;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+}
+.auth-tab {
+  flex: 1;
+  text-align: center;
+  padding: 12px 16px;
+  background: none;
+  border: 0;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--muted);
+  position: relative;
+}
+.auth-tab.active {
+  color: var(--green);
+}
+.auth-tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--green);
+}
+.user-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  padding: 2px 6px;
+  background: #e4ebd8;
+  color: #3b5840;
+  border-radius: 4px;
+  font-weight: 600;
+  text-transform: uppercase;
+}

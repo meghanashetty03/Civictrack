@@ -9,55 +9,706 @@ const fmt=iso=>new Date(iso).toLocaleDateString('en-IN',{day:'numeric',month:'sh
 const fullDate=iso=>new Date(iso).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'});
 let state=null,view='overview',statusFilter='All issues',categoryFilter='',wardFilter='',query='',page=1,selectedWard=null,mapZoom=1,auditData=null,lastFocus=null,activeModal=null,toastTimer;
 const views=[['overview','grid','Overview'],['map','map','City map'],['leaderboard','trophy','Ward leaderboard'],['complaints','file','All complaints'],['verify','shield','Verify a fix']];
-async function request(path,body){const res=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const data=await res.json();if(!res.ok)throw new Error(data.error||'Request failed.');return data;}
+
+async function request(path,body){
+  const res=await fetch('/api/'+path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+  const data=await res.json();
+  if(!res.ok)throw new Error(data.error||'Request failed.');
+  return data;
+}
+
 async function load(){state=await request('state');}
+
 function toast(message){clearTimeout(toastTimer);const node=$('#toast');node.textContent=message;node.style.display='block';toastTimer=setTimeout(()=>node.style.display='none',4500);}
 function pending(){return state.complaints.filter(c=>c.status==='Awaiting verification');}
+function myPending(){
+  if(!state.actor||state.actor.role!=='citizen')return [];
+  return state.complaints.filter(c=>c.status==='Awaiting verification'&&String(c.reporter)===String(state.actor.id));
+}
 function rank(){return [...state.wards].sort((a,b)=>b.score-a.score||a.id-b.id);}
 function delta(w){const old=state.snapshots.at(-8)?.scores.find(x=>x.ward===w.id)?.score??w.score;return w.score-old;}
-function navButton(v,mobile=false){return `<button data-view="${v[0]}" class="${view===v[0]?'active':''}" ${view===v[0]?'aria-current="page"':''} title="${v[2]}">${icon(v[1])}<span>${mobile?v[0]==='leaderboard'?'Wards':v[0]==='complaints'?'Reports':v[2]:v[2]}</span>${!mobile&&v[0]==='verify'?`<span class="badge">${pending().length}</span>`:''}</button>`;}
-function shell(){const actor=state.actor;$('#app').innerHTML=`<aside class="sidebar"><div class="brand"><img src="/favicon.svg" alt=""><span>CivicTrack<span style="color:#88a36d">.</span></span></div><div class="tagline">Better cities. Together.</div><div class="navlabel">YOUR CITY AT A GLANCE</div><nav class="nav" aria-label="Main navigation">${views.map(v=>navButton(v)).join('')}</nav><div class="navlabel" style="margin-top:25px">THE BIGGER PICTURE</div><nav class="nav" aria-label="More"><button data-view="about" class="${view==='about'?'active':''}" title="How it works">${icon('info')}<span>How it works</span></button><button data-view="staff" class="${view==='staff'?'active':''}" title="Ward officer demo">${icon('users')}<span>Ward officer demo</span></button></nav><div class="sidebar-bottom"><div class="city-card">${icon('park')}<strong>A small act. A better city.</strong><p>Spotted something that needs fixing? Your neighborhood is counting on you.</p><button class="tiny-link" data-action="report">Report an issue &nbsp; ↗</button></div><div class="side-footer"><span class="dot"></span> Made for the people.</div></div></aside><div class="workspace"><header class="topbar"><div class="location"><img class="mobile-brand" src="/favicon.svg" alt="CivicTrack">${icon('pin')}<strong>Navanagar</strong><span class="separator"></span><span style="color:#8c9782">Your city, in the open</span><span class="demo-pill">DEMO CITY</span></div><div class="topright"><form class="top-search" id="global-search">${icon('search')}<input aria-label="Search complaints" placeholder="Search your city…" value="${esc(query)}"></form><button class="identity" data-action="identity"><span>${actor?esc(actor.name):'Explore as guest'}</span><span class="avatar">${actor?actor.initials:'G'}</span>${icon('down')}</button></div></header><main class="main" id="content">${content()}</main></div><nav class="mobile-nav" aria-label="Mobile navigation">${views.map(v=>navButton(v,true)).join('')}</nav>`;bindShell();}
+function navButton(v,mobile=false){return `<button data-view="${v[0]}" class="${view===v[0]?'active':''}" ${view===v[0]?'aria-current="page"':''} title="${v[2]}">${icon(v[1])}<span>${mobile?v[0]==='leaderboard'?'Wards':v[0]==='complaints'?'Reports':v[2]:v[2]}</span>${!mobile&&v[0]==='verify'?`<span class="badge">${myPending().length}</span>`:''}</button>`;}
+
+function shell(){
+  const actor=state.actor;
+  $('#app').innerHTML=`
+    <aside class="sidebar">
+      <div class="brand"><img src="/favicon.svg" alt=""><span>CivicTrack<span style="color:#88a36d">.</span></span></div>
+      <div class="tagline">Better cities. Together.</div>
+      <div class="navlabel">YOUR CITY AT A GLANCE</div>
+      <nav class="nav" aria-label="Main navigation">${views.map(v=>navButton(v)).join('')}</nav>
+      <div class="navlabel" style="margin-top:25px">THE BIGGER PICTURE</div>
+      <nav class="nav" aria-label="More">
+        <button data-view="about" class="${view==='about'?'active':''}" title="How it works">${icon('info')}<span>How it works</span></button>
+        <button data-view="staff" class="${view==='staff'?'active':''}" title="Ward officer demo">${icon('users')}<span>Ward officer workspace</span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="city-card">
+          ${icon('park')}<strong>A small act. A better city.</strong>
+          <p>Spotted something that needs fixing? Your neighborhood is counting on you.</p>
+          <button class="tiny-link" data-action="report">Report an issue &nbsp; ↗</button>
+        </div>
+        <div class="side-footer"><span class="dot"></span> Made for the people.</div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="location">
+          <img class="mobile-brand" src="/favicon.svg" alt="CivicTrack">
+          ${icon('pin')}<strong>Navanagar</strong><span class="separator"></span>
+          <span style="color:#8c9782">Your city, in the open</span>
+          <span class="demo-pill">${state.supabase?'SUPABASE POSTGRESQL':'DEMO MODE'}</span>
+        </div>
+        <div class="topright">
+          <form class="top-search" id="global-search">${icon('search')}<input aria-label="Search complaints" placeholder="Search your city…" value="${esc(query)}"></form>
+          <button class="identity" data-action="identity">
+            ${actor ? `<span>${esc(actor.name)}</span><span class="user-badge">${actor.role==='admin'||actor.role==='staff'?'Officer':'Citizen'}</span><span class="avatar">${actor.initials||'U'}</span>` : `<span>Sign in / Register</span><span class="avatar">G</span>`}
+            ${icon('down')}
+          </button>
+        </div>
+      </header>
+      <main class="main" id="content">${content()}</main>
+    </div>
+    <nav class="mobile-nav" aria-label="Mobile navigation">${views.map(v=>navButton(v,true)).join('')}</nav>
+  `;
+  bindShell();
+}
+
 function head(title,subtitle,eyebrow='THE CIVICTRACK DASHBOARD'){return `<div class="page-head"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="sub">${subtitle}</p></div><button class="btn primary" data-action="report">${icon('plus')} Report an issue</button></div>`;}
-function footer(){return `<footer class="footer"><span>${icon('shield')} Citizen-verified fixes. Transparent by design.</span><span>Fictional city · Simulated seed data · Scores updated ${fullDate(state.lastScoreAt)} IST</span></footer>`;}
-function stats(){const all=state.complaints,total=all.length,closed=all.filter(c=>c.status==='Closed').length,avg=Math.round(state.wards.reduce((n,w)=>n+w.score,0)/state.wards.length);return `<section class="stats" aria-label="City statistics"><div class="stat"><div class="stat-top">Issues reported ${icon('file')}</div><div class="stat-number">${total.toLocaleString()}</div><div class="stat-foot"><b>Across ${state.wards.length} wards</b><span>every report counts</span></div></div><div class="stat"><div class="stat-top">Citizen-verified fixes ${icon('shield')}</div><div class="stat-number">${closed}</div><div class="stat-foot"><b>${Math.round(closed/total*100)}% verified closed</b></div></div><div class="stat"><div class="stat-top">Awaiting your verification ${icon('clock')}</div><div class="stat-number">${pending().length}</div><div class="stat-foot"><b>Be the final check</b><span>make fixes count</span></div></div><div class="stat highlight"><div class="stat-top">City accountability score ${icon('chart')}</div><div class="stat-number">${avg}<small> / 100</small></div><div class="stat-foot"><b>Accountability, measured</b><span>nightly snapshot</span></div></div></section>`;}
-const polygons=['145,39 274,42 281,124 239,153 145,133 110,96','278,42 385,37 416,100 389,155 282,123','390,37 483,56 524,128 486,172 391,155 418,99','110,100 145,136 239,156 238,233 158,254 82,205 76,153','242,157 282,128 388,159 386,230 320,254 242,230','392,159 487,176 519,229 473,270 388,231','83,209 155,258 239,237 272,288 223,330 119,314 70,272','245,237 320,258 386,237 472,275 425,325 320,337 276,291'];
-const centers=[[195,96],[337,99],[457,113],[161,194],[314,195],[451,221],[170,284],[348,292]];
-function cityMap(){return `<div class="map-wrap"><svg class="city-map" viewBox="0 0 600 370" role="img" aria-label="Interactive map of eight fictional Navanagar wards. Select a ward to view its score."><defs><pattern id="blocks" width="30" height="24" patternUnits="userSpaceOnUse"><rect x="4" y="4" width="18" height="13" rx="2" fill="#dfe7d7" opacity=".4"/></pattern></defs><rect width="600" height="370" fill="url(#blocks)"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river-inner"/><g transform="translate(${300*(1-mapZoom)} ${185*(1-mapZoom)}) scale(${mapZoom})">${state.wards.map((w,i)=>`<polygon class="ward ${selectedWard===w.id?'selected':''}" fill="${w.score>=75?'#639983':w.score>=60?'#8eaf91':w.score>=50?'#b2bf98':'#d0ba90'}" points="${polygons[i]}" tabindex="0" role="button" aria-label="${esc(w.name)}, score ${w.score} out of 100" data-ward="${w.id}"/>`).join('')}<path class="road" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314 M149 256 264 210 415 111"/><path class="road-line" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314"/>${state.wards.map((w,i)=>`<text class="map-label" x="${centers[i][0]}" y="${centers[i][1]-5}" text-anchor="middle">${esc(w.name)}</text><text class="map-number" x="${centers[i][0]}" y="${centers[i][1]+16}" text-anchor="middle">${w.score}</text>`).join('')}<circle cx="270" cy="147" r="9" fill="#fff9"/><circle cx="270" cy="147" r="4" fill="#255f48"/><circle cx="365" cy="252" r="7" fill="#fff9"/><circle cx="365" cy="252" r="3" fill="#255f48"/></g><text x="565" y="30" text-anchor="middle" class="map-small">N</text><path d="m565 40-4 10 4-3 4 3z" fill="#92a38b"/><text x="560" y="330" text-anchor="middle" class="map-small" transform="rotate(-90 560 330)">NAVANAGAR</text></svg><div class="map-caption">${icon('pin')} Illustrated demo map · Select a ward to explore</div><div class="map-controls"><button data-action="zoom-in" aria-label="Zoom in">+</button><button data-action="zoom-out" aria-label="Zoom out">−</button></div></div>`;}
+function footer(){return `<footer class="footer"><span>${icon('shield')} Citizen-verified fixes. Transparent by design.</span><span>Fictional city · Supabase PostgreSQL · Scores updated ${fullDate(state.lastScoreAt)} IST</span></footer>`;}
+function stats(){
+  const all=state.complaints,total=all.length,closed=all.filter(c=>c.status==='Closed').length,avg=state.wards.length?Math.round(state.wards.reduce((n,w)=>n+w.score,0)/state.wards.length):0;
+  return `<section class="stats" aria-label="City statistics"><div class="stat"><div class="stat-top">Issues reported ${icon('file')}</div><div class="stat-number">${total.toLocaleString()}</div><div class="stat-foot"><b>Across ${state.wards.length} wards</b><span>every report counts</span></div></div><div class="stat"><div class="stat-top">Citizen-verified fixes ${icon('shield')}</div><div class="stat-number">${closed}</div><div class="stat-foot"><b>${total>0?Math.round(closed/total*100):0}% verified closed</b></div></div><div class="stat"><div class="stat-top">Awaiting your verification ${icon('clock')}</div><div class="stat-number">${myPending().length}</div><div class="stat-foot"><b>Be the final check</b><span>make fixes count</span></div></div><div class="stat highlight"><div class="stat-top">City accountability score ${icon('chart')}</div><div class="stat-number">${avg}<small> / 100</small></div><div class="stat-foot"><b>Accountability, measured</b><span>scheduled snapshot</span></div></div></section>`;
+}
+
+const polygons=['145,39 274,42 281,124 239,153 145,133 110,96','278,42 385,37 416,100 389,155 282,123','390,37 483,56 524,128 486,172 391,155 418,99','110,100 145,136 239,156 238,233 158,254 82,205 76,153','242,157 282,128 388,159 386,230 320,254 242,230'];
+const centers=[[195,96],[337,99],[457,113],[161,194],[314,195]];
+
+function cityMap(){
+  return `<div class="map-wrap"><svg class="city-map" viewBox="0 0 600 370" role="img" aria-label="Interactive map of fictional Navanagar wards. Select a ward to view its score."><defs><pattern id="blocks" width="30" height="24" patternUnits="userSpaceOnUse"><rect x="4" y="4" width="18" height="13" rx="2" fill="#dfe7d7" opacity=".4"/></pattern></defs><rect width="600" height="370" fill="url(#blocks)"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river-inner"/><g transform="translate(${300*(1-mapZoom)} ${185*(1-mapZoom)}) scale(${mapZoom})">${state.wards.slice(0,5).map((w,i)=>`<polygon class="ward ${selectedWard===w.id?'selected':''}" fill="${w.score>=75?'#639983':w.score>=60?'#8eaf91':w.score>=50?'#b2bf98':'#d0ba90'}" points="${polygons[i]}" tabindex="0" role="button" aria-label="${esc(w.name)}, score ${w.score} out of 100" data-ward="${w.id}"/>`).join('')}<path class="road" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314 M149 256 264 210 415 111"/><path class="road-line" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314"/>${state.wards.slice(0,5).map((w,i)=>`<text class="map-label" x="${centers[i][0]}" y="${centers[i][1]-5}" text-anchor="middle">${esc(w.name)}</text><text class="map-number" x="${centers[i][0]}" y="${centers[i][1]+16}" text-anchor="middle">${w.score}</text>`).join('')}<circle cx="270" cy="147" r="9" fill="#fff9"/><circle cx="270" cy="147" r="4" fill="#255f48"/><circle cx="365" cy="252" r="7" fill="#fff9"/><circle cx="365" cy="252" r="3" fill="#255f48"/></g><text x="565" y="30" text-anchor="middle" class="map-small">N</text><path d="m565 40-4 10 4-3 4 3z" fill="#92a38b"/><text x="560" y="330" text-anchor="middle" class="map-small" transform="rotate(-90 560 330)">NAVANAGAR</text></svg><div class="map-caption">${icon('pin')} Interactive 5-Ward Map · Select a ward to explore</div><div class="map-controls"><button data-action="zoom-in" aria-label="Zoom in">+</button><button data-action="zoom-out" aria-label="Zoom out">−</button></div></div>`;
+}
+
 function mapPanel(){return `<section class="panel"><div class="panel-head"><div><h2>Your city, ward by ward</h2><p>A clearer picture of how your neighborhood is doing.</p></div><select class="small-select" id="map-ward" aria-label="Select ward"><option value="">All wards</option>${state.wards.map(w=>`<option value="${w.id}" ${selectedWard===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>${cityMap()}${selectedWard?(()=>{const w=state.wards.find(w=>w.id===selectedWard);return `<div class="selected-ward"><div><strong>${w.name}</strong> · ${w.score}/100 · ${w.closed} verified fixes</div><button class="tiny-link" data-action="ward-detail" data-id="${w.id}">Explore ward ↗</button></div>`;})():''}<div class="map-footer"><div class="legend">Accountability score <span class="legend-bar"></span> 0 — 100</div><div class="live-dot"><span class="dot"></span> Updated nightly</div></div></section>`;}
 function wardRow(w,i){const d=delta(w);return `<button class="ward-row" data-action="ward-detail" data-id="${w.id}"><span class="rank">${String(i+1).padStart(2,'0')}</span><span class="ward-icon">${w.short}</span><span class="ward-name">${w.name}<small>${w.closed} citizen-verified fixes</small></span><span class="score">${w.score}<small> /100</small></span><span class="trend">${d>=0?'↗':'↘'} ${Math.abs(d)}</span></button>`;}
 function topWards(){return `<section class="panel"><div class="panel-head"><div><h2>Wards leading the way</h2><p>Real fixes. Measurable progress.</p></div>${icon('trophy')}</div><div class="ward-list">${rank().slice(0,5).map(wardRow).join('')}</div><div class="panel-bottom"><button data-view="leaderboard">Explore the full leaderboard ${icon('arrow')}</button></div></section>`;}
-function filtered(){return state.complaints.filter(c=>(statusFilter==='All issues'||c.status===statusFilter)&&(!categoryFilter||c.category===categoryFilter)&&(!wardFilter||c.ward===+wardFilter)&&(!query||[c.title,c.id,c.description,state.wards.find(w=>w.id===c.ward)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt));}
-function table(list,limit=6){const rows=list.slice((page-1)*limit,page*limit);return `<div class="table-scroll"><table><thead><tr><th>ISSUE</th><th>WARD</th><th>STATUS</th><th>REPORTED</th><th aria-label="Open"></th></tr></thead><tbody>${rows.length?rows.map(c=>`<tr><td class="issue"><button data-action="detail" data-id="${c.id}"><span class="issue-icon">${icon(categoryIcon(c.category))}</span><span>${esc(c.title)}<small>${c.id} &nbsp;·&nbsp; ${esc(c.category)}</small></span></button></td><td>${state.wards.find(w=>w.id===c.ward).name}</td><td>${chip(c.status)}</td><td>${fmt(c.createdAt)}</td><td><button class="arrow-button" data-action="detail" data-id="${c.id}" aria-label="View ${esc(c.title)}">${icon('chevron')}</button></td></tr>`).join(''):`<tr><td colspan="5" class="empty">No issues match these filters.</td></tr>`}</tbody></table></div>${list.length>limit?`<div class="pagination"><span>${(page-1)*limit+1}–${Math.min(page*limit,list.length)} of ${list.length} issues</span><div><button data-action="prev" ${page===1?'disabled':''}>Previous</button><button data-action="next" ${page*limit>=list.length?'disabled':''}>Next</button></div></div>`:''}`;}
+
+function filtered(){
+  return state.complaints.filter(c=>(statusFilter==='All issues'||c.status===statusFilter)&&(!categoryFilter||c.category===categoryFilter)&&(!wardFilter||c.ward===+wardFilter)&&(!query||[c.title,c.id,c.description,state.wards.find(w=>w.id===c.ward)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt));
+}
+
+function table(list,limit=6){
+  const rows=list.slice((page-1)*limit,page*limit);
+  return `<div class="table-scroll"><table><thead><tr><th>ISSUE</th><th>WARD</th><th>STATUS</th><th>REPORTED</th><th aria-label="Open"></th></tr></thead><tbody>${rows.length?rows.map(c=>`<tr><td class="issue"><button data-action="detail" data-id="${c.id}"><span class="issue-icon">${icon(categoryIcon(c.category))}</span><span>${esc(c.title)}<small>${c.id} &nbsp;·&nbsp; ${esc(c.category)}</small></span></button></td><td>${state.wards.find(w=>w.id===c.ward)?.name||'Ward '+c.ward}</td><td>${chip(c.status)}</td><td>${fmt(c.createdAt)}</td><td><button class="arrow-button" data-action="detail" data-id="${c.id}" aria-label="View ${esc(c.title)}">${icon('chevron')}</button></td></tr>`).join(''):`<tr><td colspan="5" class="empty">No issues match these filters.</td></tr>`}</tbody></table></div>${list.length>limit?`<div class="pagination"><span>${(page-1)*limit+1}–${Math.min(page*limit,list.length)} of ${list.length} issues</span><div><button data-action="prev" ${page===1?'disabled':''}>Previous</button><button data-action="next" ${page*limit>=list.length?'disabled':''}>Next</button></div></div>`:''}`;
+}
+
 function issueTabs(){return `<div class="tabbar" role="tablist" aria-label="Complaint status">${['All issues','Reported','In progress','Awaiting verification','Closed'].map(s=>`<button role="tab" aria-selected="${statusFilter===s}" class="${statusFilter===s?'active':''}" data-filter="${s}">${s}<span class="count">${s==='All issues'?state.complaints.length:state.complaints.filter(c=>c.status===s).length}</span></button>`).join('')}</div>`;}
 function recent(){return `<section class="panel"><div class="panel-head"><div class="section-head"><div><h2>The latest in your neighborhood</h2><p>Every issue has a story. Follow it through to a real fix.</p></div></div><button class="tiny-link" data-view="complaints">View all issues ↗</button></div>${issueTabs()}${table(filtered(),5)}</section>`;}
 function filters(){return `<div class="filter-row"><input id="issue-query" aria-label="Search issues" placeholder="Search by issue, ID or ward…" value="${esc(query)}"><select id="ward-filter" class="small-select" aria-label="Filter by ward"><option value="">All wards</option>${state.wards.map(w=>`<option value="${w.id}" ${+wardFilter===w.id?'selected':''}>${w.name}</option>`).join('')}</select><select id="category-filter" class="small-select" aria-label="Filter by category"><option value="">All categories</option>${state.categories.map(c=>`<option ${c===categoryFilter?'selected':''}>${c}</option>`).join('')}</select><button class="btn" data-action="clear">Reset</button></div>`;}
-function spark(w){const list=state.snapshots.slice(-14).map(s=>s.scores.find(x=>x.ward===w.id)?.score??0);return `<svg class="sparkline" viewBox="0 0 90 30" aria-label="14-day score trend"><path d="${list.map((v,i)=>`${i?'L':'M'}${i*6.5} ${29-v*.27}`).join(' ')}" fill="none" stroke="#7d9c66" stroke-width="1.5"/></svg>`;}
-function leaderboard(){return `${head('Good work deserves to be seen.','Compare wards. Follow the progress. Hold your city to a higher standard.','PUBLIC ACCOUNTABILITY')}<div class="notice">Scores range from 0 to 100 and are calculated from verified closures, timely fixes, and repair verification. Historical seed trends are simulated. <button class="tiny-link" data-view="about">See the formula ↗</button></div><section class="panel"><div class="panel-head"><div><h2>Ward accountability leaderboard</h2><p>${state.wards.length} wards · Latest nightly scores · Select any ward for its trend</p></div><span class="pill">${fmt(state.lastScoreAt)}</span></div><div class="table-scroll"><table class="full-table"><thead><tr><th>RANK / WARD</th><th>ACCOUNTABILITY SCORE</th><th>VERIFIED FIXES</th><th>AVG. FIX TIME</th><th>7-DAY CHANGE</th><th>TREND</th></tr></thead><tbody>${rank().map((w,i)=>`<tr><td><button class="tiny-link" data-action="ward-detail" data-id="${w.id}"><span style="color:#9aa38e;margin-right:18px">${String(i+1).padStart(2,'0')}</span>${w.name}</button></td><td><span class="bar-bg"><span style="width:${w.score}%"></span></span><strong>${w.score}</strong><span style="color:#a0aa95"> /100</span></td><td>${w.closed} / ${w.total}</td><td>${w.avgDays===null?'—':w.avgDays+' days'}</td><td class="trend">${delta(w)>=0?'↗ +':'↘ '}${delta(w)}</td><td>${spark(w)}</td></tr>`).join('')}</tbody></table></div></section>${footer()}`;}
+
+function spark(w){
+  const list=state.snapshots.slice(-14).map(s=>s.scores.find(x=>x.ward===w.id)?.score??0);
+  return `<svg class="sparkline" viewBox="0 0 90 30" aria-label="14-day score trend"><path d="${list.map((v,i)=>`${i?'L':'M'}${i*6.5} ${29-v*.27}`).join(' ')}" fill="none" stroke="#7d9c66" stroke-width="1.5"/></svg>`;
+}
+
+function leaderboard(){
+  return `${head('Good work deserves to be seen.','Compare wards. Follow the progress. Hold your city to a higher standard.','PUBLIC ACCOUNTABILITY')}<div class="notice">Scoring formula: <code>(0.55 × resolution_rate + 0.30 × speed_factor - 0.15 × dispute_penalty) × 100</code>. Verified closures, speedy fixes, and citizen confirmations lift each ward. <button class="tiny-link" data-view="about">See formula details ↗</button></div><section class="panel"><div class="panel-head"><div><h2>Ward accountability leaderboard</h2><p>${state.wards.length} wards · Latest nightly scores · Select any ward for its trend</p></div><span class="pill">${fmt(state.lastScoreAt)}</span></div><div class="table-scroll"><table class="full-table"><thead><tr><th>RANK / WARD</th><th>ACCOUNTABILITY SCORE</th><th>VERIFIED FIXES</th><th>AVG. FIX TIME</th><th>7-DAY CHANGE</th><th>TREND</th></tr></thead><tbody>${rank().map((w,i)=>`<tr><td><button class="tiny-link" data-action="ward-detail" data-id="${w.id}"><span style="color:#9aa38e;margin-right:18px">${String(i+1).padStart(2,'0')}</span>${w.name}</button></td><td><span class="bar-bg"><span style="width:${w.score}%"></span></span><strong>${w.score}</strong><span style="color:#a0aa95"> /100</span></td><td>${w.closed} / ${w.total}</td><td>${w.avgDays===null?'—':w.avgDays+' days'}</td><td class="trend">${delta(w)>=0?'↗ +':'↘ '}${delta(w)}</td><td>${spark(w)}</td></tr>`).join('')}</tbody></table></div></section>${footer()}`;
+}
+
 function illustration(c){return c.photo?`<img class="photo" src="${c.photo}" alt="Reported issue photo">`:`<div class="illustration">${icon(categoryIcon(c.category))}<span style="position:absolute;bottom:8px;left:10px;font-size:8px;letter-spacing:1px">SIMULATED ISSUE · NO REAL PHOTO</span></div>`;}
-function verifyPage(){const list=pending().filter(c=>(!wardFilter||c.ward===+wardFilter)&&(!categoryFilter||c.category===categoryFilter)&&(!query||c.title.toLowerCase().includes(query.toLowerCase())));return `${head('A fix isn’t finished until you say so.','Help your neighbors confirm that repairs are real. Your voice closes the loop.','CITIZEN VERIFICATION')}<div class="notice">Two different citizens within 500 m must confirm each repair. The original reporter cannot verify their own issue. A rejection reopens the complaint. Demo locations are available for this fictional city.</div>${filters()}<div class="grid-cards">${list.map(c=>`<article class="complaint-card">${illustration(c)}<div class="card-body">${chip(c.status)}<h3>${esc(c.title)}</h3><p>${esc(c.fixNote)}</p><div class="card-meta">${icon('pin')} ${state.wards.find(w=>w.id===c.ward).name} &nbsp;·&nbsp; ${c.votes.filter(v=>v.confirmed).length}/2 confirmations</div><button class="btn soft" data-action="detail" data-id="${c.id}">${icon('shield')} Review this fix</button></div></article>`).join('')||'<div class="empty">No repairs awaiting verification match these filters.</div>'}</div>${footer()}`;}
-function staffPage(){if(state.actor?.role!=='staff')return `${head('The ward officer’s workspace.','Move reports forward and submit completed repairs for citizen review.','MUNICIPAL DEMO')}<section class="panel info-panel"><h2>Explore the staff side of CivicTrack</h2><p>This prototype includes a demo ward officer. Switch identities to see the incoming queue, start work, and submit photo evidence of a repair.</p><button class="btn primary" data-action="identity">Choose a demo identity</button></section>${footer()}`;return `${head('Let’s get your city moving.','Review incoming issues and submit repairs. Citizens make the final call.','WARD OFFICER · DEMO ACCESS')}<div class="notice">This is an intentionally open demo role, not production authentication. New reports appear when you open or refresh this page.</div><div class="filter-row"><button class="btn" data-action="refresh">${icon('refresh')} Refresh queue</button><button class="btn soft" data-action="recalculate">${icon('chart')} Recalculate today’s scores</button><span class="refresh-time">Last score run: ${fullDate(state.lastScoreAt)} IST</span></div>${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;}
-function about(){return `${head('Accountability starts in the open.','A familiar reporting flow. A stronger finish. A city that keeps getting better.','HOW CIVICTRACK WORKS')}<div class="info-grid"><section class="panel info-panel"><h2>From a report to a real fix</h2><ol><li>A citizen submits a photo, category, description and GPS location. The location determines the ward.</li><li>The ward officer moves the issue from Reported to In progress.</li><li>Staff upload repair evidence and request verification.</li><li>Two distinct nearby citizens confirm the fix. Only then does the complaint close.</li><li>If a citizen says the issue remains, it returns to In progress for a new repair round.</li></ol></section><section class="panel info-panel"><h2>A score you can understand</h2><p><strong>60 points</strong> × citizen-verified closures / all complaints<br><strong>25 points</strong> × closures within 7 days / all complaints<br><strong>15 points</strong> × verified closures / repairs submitted for verification</p><p>Round the total to the nearest whole number. An empty ward scores 0. Pending reports lower the score. Today's activity appears in the next nightly snapshot, or after a demo officer triggers a calculation.</p><p>Local scoring runs after midnight IST while the server is running. The hosted version catches up on visits; unattended hosted scheduling is not configured.</p></section><section class="panel info-panel"><h2>Every status change leaves a trace</h2><p>The server appends each status change and citizen vote to a SHA-256 hash chain. Each entry includes the previous entry’s hash. This makes changes detectable when you check the chain.</p><p>A hash chain is tamper-evident within this database. It is not an independently anchored, tamper-proof public ledger.</p><button class="btn soft" data-action="audit">${icon('shield')} Check the status log</button></section><section class="panel info-panel"><h2>A prototype with a purpose</h2><p>Navanagar, its eight wards, seed complaints and historical trends are fictional. Demo identities and simulated GPS locations let you test the whole workflow. Uploaded reports and votes are saved on the server and shared across browsers.</p><p>There is no municipal integration, image recognition, blockchain, real-time push, or production identity verification. Never upload sensitive personal information to the shared demo.</p><button class="btn" data-action="identity">Explore demo identities</button></section></div>${footer()}`;}
-function content(){if(view==='overview')return `${head('A better city starts with us.','Report an issue. Verify a fix. See the difference your ward is making.')} ${stats()}<div class="dashboard-grid">${mapPanel()}${topWards()}</div>${recent()}${footer()}`;if(view==='map')return `${head('Every ward has a story.','Explore the city’s accountability scores, one neighborhood at a time.','THE PUBLIC CITY MAP')}<div class="dashboard-grid map-page-grid">${mapPanel()}<section class="panel"><div class="panel-head"><div><h2>Your city’s ${state.wards.length} wards</h2><p>Select a ward to explore its progress.</p></div></div><div class="ward-list">${rank().map(wardRow).join('')}</div></section></div>${footer()}`;if(view==='leaderboard')return leaderboard();if(view==='complaints')return `${head('Every report is a step forward.','Track the issues that matter, from the first photo to a citizen-verified fix.','THE PUBLIC COMPLAINT REGISTER')}${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;if(view==='verify')return verifyPage();if(view==='staff')return staffPage();return about();}
-function renderContent(){const focused=document.activeElement?.id,position=document.activeElement?.selectionStart;$('#content').innerHTML=content();bindContent();if(focused&&$('#'+focused)){const el=$('#'+focused);el.focus();if(el.setSelectionRange&&typeof position==='number')el.setSelectionRange(position,position);}}
+
+function verifyPage(){
+  const myComplaints = myPending();
+  const list = myComplaints.filter(c=>(!wardFilter||c.ward===+wardFilter)&&(!categoryFilter||c.category===categoryFilter)&&(!query||c.title.toLowerCase().includes(query.toLowerCase())));
+  const noticeText = state.actor?.role === 'citizen'
+    ? 'Only the citizen who originally reported a complaint may verify the fix. Your decision settles whether the issue is closed or reopened for more work.'
+    : 'Only the citizen who originally reported a complaint may verify the fix. Sign in with the citizen account that reported the complaint to verify.';
+  const emptyText = (!state.actor || state.actor.role !== 'citizen')
+    ? 'No repairs awaiting your verification. Sign in as the citizen who reported the complaint to verify.'
+    : (myComplaints.length === 0 ? 'You have no complaints awaiting verification.' : 'No repairs awaiting verification match these filters.');
+
+  return `${head('A fix isn’t finished until you say so.','Confirm that repairs to your reported issues are complete. Your voice closes the loop.','CITIZEN VERIFICATION')}<div class="notice">${noticeText}</div>${filters()}<div class="grid-cards">${list.map(c=>`<article class="complaint-card">${illustration(c)}<div class="card-body">${chip(c.status)}<h3>${esc(c.title)}</h3><p>${esc(c.fixNote)}</p><div class="card-meta">${icon('pin')} ${state.wards.find(w=>w.id===c.ward)?.name||'Ward '+c.ward} &nbsp;·&nbsp; Reported by you</div><button class="btn soft" data-action="detail" data-id="${c.id}">${icon('shield')} Review this fix</button></div></article>`).join('')||`<div class="empty">${emptyText}</div>`}</div>${footer()}`;
+}
+
+function staffPage(){
+  const isOfficer = state.actor?.role === 'admin' || state.actor?.role === 'staff';
+  if(!isOfficer){
+    return `${head('The ward officer’s workspace.','Move reports forward and submit completed repairs for citizen review.','MUNICIPAL WORKSPACE')}<section class="panel info-panel"><h2>Municipal Officer Access</h2><p>This workspace is restricted to ward administrators. Sign in with a ward officer account to update complaint repair statuses and trigger score recalculation.</p><button class="btn primary" data-action="identity">Sign in as a Ward Officer</button></section>${footer()}`;
+  }
+  return `${head('Let’s get your city moving.','Review incoming issues and submit repairs. Citizens make the final call.','WARD OFFICER WORKSPACE')}<div class="notice">Logged in as <strong>${esc(state.actor.name)}</strong> (${esc(state.actor.email)}). As a ward administrator, you can progress issues and trigger score recalculations.</div><div class="filter-row"><button class="btn" data-action="refresh">${icon('refresh')} Refresh queue</button><button class="btn soft" data-action="recalculate">${icon('chart')} Recalculate ward scores</button><span class="refresh-time">Last calculated: ${fullDate(state.lastScoreAt)} IST</span></div>${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;
+}
+
+function about(){
+  return `${head('Accountability starts in the open.','A familiar reporting flow. A stronger finish. A city that keeps getting better.','HOW CIVICTRACK WORKS')}<div class="info-grid"><section class="panel info-panel"><h2>From a report to a real fix</h2><ol><li>A citizen submits a photo, category, description and GPS location. The location determines the ward.</li><li>The ward officer moves the issue from Reported to In progress.</li><li>Staff upload repair evidence and request verification.</li><li>The citizen who reported the issue confirms the fix. Only then does the complaint close.</li><li>If the citizen rejects the fix ("Not fixed"), it returns to In progress for a new repair round.</li></ol></section><section class="panel info-panel"><h2>A score you can understand</h2><p><code>score = (0.55 × resolution_rate + 0.30 × speed_factor - 0.15 × dispute_penalty) × 100</code></p><p><strong>0.55 × resolution_rate:</strong> Proportion of closed complaints to total complaints.<br><strong>0.30 × speed_factor:</strong> Rewards speedy closures within 7 days and low average resolution days.<br><strong>0.15 × dispute_penalty:</strong> Deducts for citizen disputes and incomplete fixes.</p><p>Scores update via nightly scheduler or admin on-demand trigger.</p></section><section class="panel info-panel"><h2>Every status change leaves a trace</h2><p>Every report, status change and citizen verification is saved to <code>complaint_status_log</code> in Supabase PostgreSQL with a SHA-256 cryptographic hash chain (previous_hash and entry_hash). Database triggers strictly prevent modifications or deletions.</p><button class="btn soft" data-action="audit">${icon('shield')} Check the status log</button></section><section class="panel info-panel"><h2>Secure Authentication</h2><p>Built with email, password (hashed with bcrypt), and JWT session management. Public registration creates verified citizen accounts, while ward admins are provisioned by municipality administrators.</p><button class="btn" data-action="identity">Account options</button></section></div>${footer()}`;
+}
+
+function content(){
+  if(view==='overview')return `${head('A better city starts with us.','Report an issue. Verify a fix. See the difference your ward is making.')} ${stats()}<div class="dashboard-grid">${mapPanel()}${topWards()}</div>${recent()}${footer()}`;
+  if(view==='map')return `${head('Every ward has a story.','Explore the city’s accountability scores, one neighborhood at a time.','THE PUBLIC CITY MAP')}<div class="dashboard-grid map-page-grid">${mapPanel()}<section class="panel"><div class="panel-head"><div><h2>Your city’s ${state.wards.length} wards</h2><p>Select a ward to explore its progress.</p></div></div><div class="ward-list">${rank().map(wardRow).join('')}</div></section></div>${footer()}`;
+  if(view==='leaderboard')return leaderboard();
+  if(view==='complaints')return `${head('Every report is a step forward.','Track the issues that matter, from the first photo to a citizen-verified fix.','THE PUBLIC COMPLAINT REGISTER')}${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;
+  if(view==='verify')return verifyPage();
+  if(view==='staff')return staffPage();
+  return about();
+}
+
+function renderContent(){
+  const focused=document.activeElement?.id,position=document.activeElement?.selectionStart;
+  $('#content').innerHTML=content();
+  bindContent();
+  if(focused&&$('#'+focused)){
+    const el=$('#'+focused);
+    el.focus();
+    if(el.setSelectionRange&&typeof position==='number')el.setSelectionRange(position,position);
+  }
+}
+
 function navigate(next){view=next;page=1;statusFilter='All issues';query='';wardFilter='';categoryFilter='';shell();window.scrollTo({top:0,behavior:'instant'});}
-function bindShell(){bindContent();$$('[data-view]').forEach(b=>b.onclick=()=>navigate(b.dataset.view));$$('[data-action="identity"]').forEach(b=>b.onclick=identityModal);$('#global-search').onsubmit=e=>{e.preventDefault();query=$('input',e.target).value;view='complaints';page=1;shell();};}
-function bindContent(){const main=$('#content');$$('[data-view]',main).forEach(b=>b.onclick=()=>navigate(b.dataset.view));$$('[data-action]',main).forEach(b=>b.onclick=()=>perform(b.dataset.action,b.dataset.id));$$('[data-filter]',main).forEach(b=>b.onclick=()=>{statusFilter=b.dataset.filter;page=1;renderContent();});$$('[data-ward]',main).forEach(b=>{const fn=()=>{selectedWard=+b.dataset.ward;renderContent();};b.onclick=fn;b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn();}};});const sel=$('#map-ward');if(sel)sel.onchange=()=>{selectedWard=+sel.value||null;renderContent();};const q=$('#issue-query');if(q)q.oninput=()=>{query=q.value;page=1;renderContent();};const w=$('#ward-filter');if(w)w.onchange=()=>{wardFilter=w.value;page=1;renderContent();};const cat=$('#category-filter');if(cat)cat.onchange=()=>{categoryFilter=cat.value;page=1;renderContent();};$$('.sidebar [data-action="report"]').forEach(b=>b.onclick=reportModal);}
-async function perform(action,id){try{if(action==='report')return reportModal();if(action==='identity')return identityModal();if(action==='detail')return detailModal(id);if(action==='ward-detail')return wardModal(+id);if(action==='zoom-in'||action==='zoom-out'){mapZoom=Math.min(1.8,Math.max(1,mapZoom+(action==='zoom-in'?.2:-.2)));return renderContent();}if(action==='prev'||action==='next'){page+=action==='prev'?-1:1;return renderContent();}if(action==='clear'){query='';categoryFilter='';wardFilter='';statusFilter='All issues';page=1;return renderContent();}if(action==='refresh'){await load();shell();toast('Queue refreshed.');}if(action==='recalculate'){await request('recalculate',{});await load();shell();toast('Today’s ward scores have been recalculated.');}if(action==='audit')return auditModal();}catch(e){toast(e.message);}}
-function modal(title,subtitle,body,wide=false){lastFocus=document.activeElement;$('#overlay').innerHTML=`<div class="modal-backdrop"><section class="modal ${wide?'wide':''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><div><h2 id="modal-title">${title}</h2><p>${subtitle}</p></div><button class="close" id="modal-close" aria-label="Close dialog">${icon('close')}</button></div><div class="modal-body">${body}</div></section></div>`;activeModal=$('.modal');$('#modal-close').onclick=closeModal;$('.modal-backdrop').onclick=e=>{if(e.target===e.currentTarget)closeModal();};setTimeout(()=>{const el=$('input,select,button',activeModal);el?.focus();},20);}
+
+function bindShell(){
+  bindContent();
+  $$('[data-view]').forEach(b=>b.onclick=()=>navigate(b.dataset.view));
+  $$('[data-action="identity"]').forEach(b=>b.onclick=()=>authModal());
+  $('#global-search').onsubmit=e=>{e.preventDefault();query=$('input',e.target).value;view='complaints';page=1;shell();};
+}
+
+function bindContent(){
+  const main=$('#content');
+  $$('[data-view]',main).forEach(b=>b.onclick=()=>navigate(b.dataset.view));
+  $$('[data-action]',main).forEach(b=>b.onclick=()=>perform(b.dataset.action,b.dataset.id));
+  $$('[data-filter]',main).forEach(b=>b.onclick=()=>{statusFilter=b.dataset.filter;page=1;renderContent();});
+  $$('[data-ward]',main).forEach(b=>{
+    const fn=()=>{selectedWard=+b.dataset.ward;renderContent();};
+    b.onclick=fn;
+    b.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();fn();}};
+  });
+  const sel=$('#map-ward');if(sel)sel.onchange=()=>{selectedWard=+sel.value||null;renderContent();};
+  const q=$('#issue-query');if(q)q.oninput=()=>{query=q.value;page=1;renderContent();};
+  const w=$('#ward-filter');if(w)w.onchange=()=>{wardFilter=w.value;page=1;renderContent();};
+  const cat=$('#category-filter');if(cat)cat.onchange=()=>{categoryFilter=cat.value;page=1;renderContent();};
+  $$('.sidebar [data-action="report"]').forEach(b=>b.onclick=reportModal);
+}
+
+async function perform(action,id){
+  try{
+    if(action==='report')return reportModal();
+    if(action==='identity')return authModal();
+    if(action==='detail')return detailModal(id);
+    if(action==='ward-detail')return wardModal(+id);
+    if(action==='zoom-in'||action==='zoom-out'){mapZoom=Math.min(1.8,Math.max(1,mapZoom+(action==='zoom-in'?.2:-.2)));return renderContent();}
+    if(action==='prev'||action==='next'){page+=action==='prev'?-1:1;return renderContent();}
+    if(action==='clear'){query='';categoryFilter='';wardFilter='';statusFilter='All issues';page=1;return renderContent();}
+    if(action==='refresh'){await load();shell();toast('Queue refreshed.');}
+    if(action==='recalculate'){
+      const res=await request('recalculate',{});
+      await load();
+      shell();
+      toast('Today’s ward scores have been recalculated.');
+    }
+    if(action==='audit')return auditModal();
+  }catch(e){toast(e.message);}
+}
+
+function modal(title,subtitle,body,wide=false){
+  lastFocus=document.activeElement;
+  $('#overlay').innerHTML=`<div class="modal-backdrop"><section class="modal ${wide?'wide':''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div class="modal-head"><div><h2 id="modal-title">${title}</h2><p>${subtitle}</p></div><button class="close" id="modal-close" aria-label="Close dialog">${icon('close')}</button></div><div class="modal-body">${body}</div></section></div>`;
+  activeModal=$('.modal');
+  $('#modal-close').onclick=closeModal;
+  $('.modal-backdrop').onclick=e=>{if(e.target===e.currentTarget)closeModal();};
+  setTimeout(()=>{const el=$('input,select,button',activeModal);el?.focus();},20);
+}
+
 function closeModal(){$('#overlay').innerHTML='';activeModal=null;lastFocus?.isConnected&&lastFocus.focus();}
-document.addEventListener('keydown',e=>{if(!activeModal)return;if(e.key==='Escape')closeModal();if(e.key==='Tab'){const nodes=$$('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]',activeModal).filter(n=>n.offsetParent!==null);if(!nodes.length)return;const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
-function errorBox(message){let el=$('#form-error');if(!el){el=document.createElement('div');el.id='form-error';el.className='form-error';el.setAttribute('role','alert');$('.modal-body').prepend(el);}el.textContent=message;el.scrollIntoView({block:'nearest'});}
-function identityModal(){modal('Try a different perspective.','Demo identities let you explore the complete workflow. This is not production authentication.',`<div class="notice">Citizens can report and verify. The ward officer manages repairs. All three citizens are distinct demo accounts.</div><div class="identity-grid">${state.people.map(p=>`<button class="persona" data-persona="${p.id}"><span class="avatar">${p.initials}</span><span><strong>${p.name}</strong><small>${p.role==='staff'?'Ward officer · demo access':'Citizen · report and verify'}</small></span></button>`).join('')}<button class="persona" data-persona=""><span class="avatar">G</span><span><strong>Explore as guest</strong><small>Public map, complaints and scores</small></span></button></div>`);$$('[data-persona]').forEach(b=>b.onclick=async()=>{try{await request('session',{id:b.dataset.persona||null});await load();closeModal();if(state.actor?.role==='staff')view='staff';shell();toast(state.actor?`Exploring as ${state.actor.name}.`:'You are exploring as a guest.');}catch(e){errorBox(e.message);}});}
-function gpsFields(ward=1){const w=state.wards.find(w=>w.id===ward)||state.wards[0];return `<div class="field"><label for="demo-ward">Demo location</label><select id="demo-ward"><option value="">Choose a fictional ward…</option>${state.wards.map(x=>`<option value="${x.id}" ${x.id===ward?'selected':''}>${x.name} · ward center</option>`).join('')}</select><small>Uses simulated GPS in fictional Navanagar. Real GPS may be outside the demo city.</small></div><div class="two-col"><div class="field"><label for="latitude">Latitude</label><input id="latitude" type="number" step="any" required min="-90" max="90" value="${w.lat}"></div><div class="field"><label for="longitude">Longitude</label><input id="longitude" type="number" step="any" required min="-180" max="180" value="${w.lng}"></div></div><button class="btn" type="button" id="use-gps">${icon('locate')} Use my GPS location</button><p class="sub" id="location-note" style="margin-top:8px">Location: simulated ward center.</p>`;}
-function bindGPS(){const d=$('#demo-ward');if(d)d.onchange=()=>{const w=state.wards.find(w=>w.id===+d.value);if(w){$('#latitude').value=w.lat;$('#longitude').value=w.lng;$('#location-note').textContent='Location: simulated ward center.';}};const btn=$('#use-gps');if(btn)btn.onclick=()=>{if(!navigator.geolocation)return errorBox('Your browser does not support GPS. Choose a demo location.');btn.disabled=true;$('#location-note').textContent='Getting your GPS location…';navigator.geolocation.getCurrentPosition(p=>{$('#latitude').value=p.coords.latitude;$('#longitude').value=p.coords.longitude;d.value='';$('#location-note').textContent=`Real GPS acquired (±${Math.round(p.coords.accuracy)} m).`;btn.disabled=false;},()=>{errorBox('GPS was unavailable or denied. Choose a demo ward location to continue.');$('#location-note').textContent='GPS unavailable. Demo locations are available.';btn.disabled=false;},{enableHighAccuracy:true,timeout:10000});};}
-function photoField(){return `<div class="field"><label for="photo">Photo evidence <span style="color:#97a289">· required</span></label><div class="photo-upload">${icon('camera')}<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small>JPG, PNG or WebP. Large photos are resized before upload.</small><img id="photo-preview" class="photo-preview" alt="Photo preview" hidden></div></div>`;}
-async function readPhoto(file){if(!file)throw new Error('Choose a photo before submitting.');if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Please use a JPG, PNG or WebP image.');if(file.size>15000000)throw new Error('Choose a photo smaller than 15 MB.');const url=URL.createObjectURL(file);try{const img=new Image();img.src=url;await img.decode();const scale=Math.min(1,1100/img.width,1100/img.height);const canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);let photo=canvas.toDataURL('image/jpeg',.78);if(photo.length>940000)photo=canvas.toDataURL('image/jpeg',.45);if(photo.length>940000)throw new Error('Photo is too large after compression. Choose a smaller image.');return photo;}finally{URL.revokeObjectURL(url);}}
-function bindPhoto(){const input=$('#photo');input.onchange=async()=>{try{const image=await readPhoto(input.files[0]);$('#photo-preview').src=image;$('#photo-preview').hidden=false;}catch(e){input.value='';$('#photo-preview').hidden=true;errorBox(e.message);}};}
-function reportModal(){if(!state.actor||state.actor.role!=='citizen'){identityModal();toast('Choose a citizen identity, then select Report an issue.');return;}modal('Let’s make it better.','Tell us what needs attention. Your report will be visible to the community.',`<form id="report-form"><div class="field"><label for="title">What’s the issue?</label><input id="title" placeholder="e.g. Deep pothole near Lakeview bus stop" minlength="5" maxlength="100" required></div><div class="field"><label for="category">Category</label><select id="category" required><option value="">Select a category</option>${state.categories.map(c=>`<option>${c}</option>`).join('')}</select></div><div class="field"><label for="description">A little more detail</label><textarea id="description" placeholder="Describe the issue and a nearby landmark…" required minlength="15" maxlength="2000"></textarea></div>${photoField()}${gpsFields()}<div class="modal-actions"><button class="btn" type="button" id="cancel-report">Cancel</button><button class="btn primary" type="submit">${icon('plus')} Submit report</button></div></form>`);bindPhoto();bindGPS();$('#cancel-report').onclick=closeModal;$('#report-form').onsubmit=async e=>{e.preventDefault();const btn=$('[type="submit"]',e.target);btn.disabled=true;try{const data={title:$('#title').value,description:$('#description').value,category:$('#category').value,lat:+$('#latitude').value,lng:+$('#longitude').value,photo:await readPhoto($('#photo').files[0])};const c=await request('report',data);await load();closeModal();view='complaints';query='';wardFilter='';categoryFilter='';statusFilter='All issues';page=1;shell();toast(`Report ${c.id} saved. Your ward officer can now review it.`);}catch(error){errorBox(error.message);btn.disabled=false;}};}
-async function detailModal(id){const c=state.complaints.find(c=>c.id===id);if(!c)return;modal('The story of this issue.',`${c.id} · ${esc(state.wards.find(w=>w.id===c.ward).name)} · Reported ${fmt(c.createdAt)}`,`<div class="detail-grid"><div>${chip(c.status)}<h3 class="detail-title">${esc(c.title)}</h3><div class="detail-meta"><span>${esc(c.category)}</span><span>·</span><span>${c.simulated?'Simulated seed report':'Citizen report'}</span></div><p class="detail-copy">${esc(c.description)}</p>${illustration(c)}<div class="detail-meta">${icon('pin')} ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}</div>${c.fixNote?`<div class="evidence"><h3>Repair evidence</h3><p class="detail-copy">${esc(c.fixNote)}</p>${c.fixPhoto?`<img class="photo" src="${c.fixPhoto}" alt="Repair evidence">`:'<p class="sub">Simulated repair · no real photo provided.</p>'}</div>`:''}</div><div><div class="timeline" id="detail-history"><h3>Status history</h3><p class="sub">Loading hash-chained log…</p></div><div id="detail-actions" style="margin-top:20px">${detailActions(c)}</div></div></div>`,true);bindDetail(c);try{auditData=await request('audit');if(!activeModal||!$('#detail-history'))return;const events=auditData.events.filter(e=>e.complaint===c.id);$('#detail-history').innerHTML=`<h3>Status history <span class="pill">${auditData.valid?'Chain verified':'Integrity issue'}</span></h3>${events.map(e=>`<div class="timeline-entry"><strong>${esc(e.action)}</strong><small>${esc(state.people.find(p=>p.id===e.actor)?.name||e.actor)} · ${fullDate(e.at)}</small>${e.detail?`<small>${esc(e.detail)}</small>`:''}<div class="hash">${e.hash.slice(0,18)}…</div></div>`).join('')}`;}catch(e){if($('#detail-history'))$('#detail-history').innerHTML=`<p class="sub">History could not load. ${esc(e.message)}</p>`;}}
-function detailActions(c){if(c.status==='Closed')return `<div class="notice">${icon('shield')} Closed after two nearby citizens confirmed the fix.</div>`;if(state.actor?.role==='staff'){if(c.status==='Reported')return `<button class="btn primary" id="start-work">Start work on this issue</button>`;if(c.status==='In progress')return `<button class="btn primary" id="submit-fix">${icon('camera')} Submit a completed repair</button>`;return `<div class="notice">Citizens must verify this repair. Staff cannot close complaints.</div>`;}if(c.status==='Awaiting verification'){if(!state.actor)return `<div class="notice">${c.votes.filter(v=>v.confirmed).length}/2 citizen confirmations received.</div><button class="btn primary" id="choose-persona">Choose a citizen identity to verify</button>`;if(state.actor.id===c.reporter)return '<div class="notice">You reported this issue. Two other citizens must verify the repair.</div>';if(c.votes.some(v=>v.actor===state.actor.id))return '<div class="notice">Your confirmation is saved. One more distinct citizen must confirm before this closes.</div>';return `<div class="notice">${c.votes.filter(v=>v.confirmed).length}/2 confirmations received. Have you checked the repair?</div><form id="verify-form">${gpsFields(c.ward)}<div class="modal-actions"><button class="btn danger" type="submit" name="vote" value="no">Still needs work</button><button class="btn primary" type="submit" name="vote" value="yes">${icon('check')} Yes, it’s fixed</button></div></form>`;}return `<p class="sub">The ward officer will update this report as work progresses.</p>`;}
-function bindDetail(c){bindGPS();if($('#choose-persona'))$('#choose-persona').onclick=identityModal;if($('#start-work'))$('#start-work').onclick=async()=>{try{await request('status',{id:c.id,status:'In progress'});await load();shell();detailModal(c.id);toast('Work started. The status log has been updated.');}catch(e){errorBox(e.message);}};if($('#submit-fix'))$('#submit-fix').onclick=()=>fixModal(c);if($('#verify-form'))$('#verify-form').onsubmit=async e=>{e.preventDefault();const buttons=$$('button[type="submit"]',e.target);buttons.forEach(b=>b.disabled=true);try{const result=await request('verify',{id:c.id,confirmed:e.submitter.value==='yes',lat:+$('#latitude').value,lng:+$('#longitude').value});await load();shell();detailModal(c.id);toast(result.status==='Closed'?'Two citizen confirmations received. This issue is now closed.':result.status==='In progress'?'The issue was reopened and returned to the ward officer.':'Your confirmation is saved. One more neighbor is needed.');}catch(error){errorBox(error.message);buttons.forEach(b=>b.disabled=false);}};}
-function fixModal(c){modal('A repair ready for a second look.','Add evidence of the fix. Two nearby citizens will decide whether it is complete.',`<form id="fix-form"><div class="notice">${esc(c.title)} · ${c.id}</div><div class="field"><label for="fix-note">What was repaired?</label><textarea id="fix-note" required minlength="10" maxlength="2000" placeholder="Describe the work completed…"></textarea></div>${photoField()}<div class="modal-actions"><button class="btn primary" type="submit">Request citizen verification ${icon('arrow')}</button></div></form>`);bindPhoto();$('#fix-form').onsubmit=async e=>{e.preventDefault();const btn=$('[type="submit"]',e.target);btn.disabled=true;try{await request('status',{id:c.id,status:'Awaiting verification',note:$('#fix-note').value,photo:await readPhoto($('#photo').files[0])});await load();closeModal();shell();toast('Repair submitted. Nearby citizens can now verify the fix.');}catch(error){errorBox(error.message);btn.disabled=false;}};}
-function wardModal(id){const w=state.wards.find(w=>w.id===id);const points=state.snapshots.slice(-30).map((s,i)=>({x:20+i*16,y:130-(s.scores.find(x=>x.ward===id)?.score??0),day:s.day}));modal(`${w.name}, in the open.`,`Ward ${String(w.id).padStart(2,'0')} · ${w.total} reported issues`, `<div class="two-col"><div><p class="eyebrow">ACCOUNTABILITY SCORE</p><div class="stat-number" style="font-size:52px">${w.score}<small> / 100</small></div><p class="sub">${delta(w)>=0?'+':''}${delta(w)} points over 7 days</p></div><div><p class="detail-copy">${w.closed} citizen-verified fixes<br>${w.pending} issues still open<br>${w.avgDays===null?'No closed issues yet':w.avgDays+' days average fix time'}<br>${w.rate}% of reports verified closed</p></div></div><div class="evidence"><h3>30-day score trend</h3><svg class="chart" viewBox="0 0 500 160" role="img" aria-label="30-day accountability trend for ${w.name}"><path d="M20 30H485 M20 80H485 M20 130H485" stroke="#e7ecdd"/><text x="0" y="32" font-size="8" fill="#a0ab94">100</text><text x="0" y="82" font-size="8" fill="#a0ab94">50</text><text x="0" y="132" font-size="8" fill="#a0ab94">0</text><path d="M${points[0].x} 130 ${points.map(p=>`L${p.x} ${p.y}`).join(' ')} L${points.at(-1).x} 130Z" fill="#e6eed9"/><path d="${points.map((p,i)=>`${i?'L':'M'}${p.x} ${p.y}`).join(' ')}" stroke="#6e9160" fill="none" stroke-width="2"/><text x="20" y="153" font-size="9" fill="#9aa48d">${fmt(points[0].day+'T00:00:00Z')}</text><text x="455" y="153" font-size="9" fill="#9aa48d">Today</text></svg><p class="sub">Historical seed trends are simulated. New daily snapshots use actual saved complaints.</p></div>${w.liveScore!==w.score?`<p class="pending-note">Current activity would produce a score of ${w.liveScore}. The public score will update in the next calculation.</p>`:''}<div class="modal-actions"><button class="btn primary" id="ward-issues">Explore ${w.name} issues ${icon('arrow')}</button></div>`);$('#ward-issues').onclick=()=>{closeModal();view='complaints';wardFilter=String(w.id);page=1;query='';statusFilter='All issues';shell();};}
-async function auditModal(){modal('A trace you can check.','Every report, transition and vote is linked by SHA-256.',`<div id="audit-result" class="notice">Checking the server’s status log…</div>`);try{const data=await request('audit');if(!$('#audit-result'))return;$('#audit-result').innerHTML=`<strong>${data.valid?'✓ Status chain verified':'Integrity check failed'}</strong><p>${data.checked} linked entries checked${data.brokenAt?`, first mismatch at entry ${data.brokenAt}`:''}.</p><p class="hash">Latest hash: ${data.head||'unavailable'}</p><p>A database administrator could rewrite and rehash an entire unanchored chain. This check detects inconsistent edits; it is not proof against full database replacement.</p>`;}catch(e){if($('#audit-result'))$('#audit-result').textContent=e.message;}}
+
+document.addEventListener('keydown',e=>{
+  if(!activeModal)return;
+  if(e.key==='Escape')closeModal();
+  if(e.key==='Tab'){
+    const nodes=$$('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]',activeModal).filter(n=>n.offsetParent!==null);
+    if(!nodes.length)return;
+    const first=nodes[0],last=nodes.at(-1);
+    if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+  }
+});
+
+function errorBox(message){
+  let el=$('#form-error');
+  if(!el){
+    el=document.createElement('div');
+    el.id='form-error';
+    el.className='form-error';
+    el.setAttribute('role','alert');
+    $('.modal-body').prepend(el);
+  }
+  el.textContent=message;
+  el.scrollIntoView({block:'nearest'});
+}
+
+/**
+ * Authentication Modal (Citizen vs Admin paths)
+ */
+function authModal(initialView = 'choose'){
+  const actor = state.actor;
+  if(actor){
+    // Already logged in: show account details & logout
+    modal('Your Account', `${actor.name} · ${actor.role === 'admin' ? 'Ward Administrator' : 'Citizen'}`, `
+      <div class="notice">
+        <strong>Signed in as ${esc(actor.name)}</strong><br>
+        Email: ${esc(actor.email || 'N/A')}<br>
+        Role: <span class="user-badge">${actor.role}</span>
+        ${actor.ward_id ? `<br>Assigned Ward: ${state.wards.find(w=>w.id===actor.ward_id)?.name || 'Ward '+actor.ward_id}` : ''}
+      </div>
+      <div class="modal-actions">
+        <button class="btn danger" id="auth-logout">Sign Out</button>
+      </div>
+    `);
+    $('#auth-logout').onclick=async()=>{
+      try {
+        await request('auth/logout', {});
+        await load();
+        closeModal();
+        shell();
+        toast('You have been signed out.');
+      } catch(e) {
+        errorBox(e.message);
+      }
+    };
+    return;
+  }
+
+  function renderRoleChoice(){
+    modal('Welcome to CivicTrack', 'Please select how you want to sign in.', `
+      <div style="display:flex; flex-direction:column; gap:12px; margin-top:10px;">
+        <button class="btn primary" id="auth-choose-citizen" style="padding:15px; font-size:14px; justify-content:center;">Citizen</button>
+        <button class="btn" id="auth-choose-admin" style="padding:15px; font-size:14px; justify-content:center;">Admin</button>
+      </div>
+    `);
+    $('#auth-choose-citizen').onclick = () => renderCitizenPath('login');
+    $('#auth-choose-admin').onclick = () => renderAdminPath();
+  }
+
+  function renderCitizenPath(tab = 'login'){
+    modal('Citizen Sign In', 'Sign in to your account or register as a new citizen.', `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <button class="tiny-link" id="auth-back" type="button">← Back</button>
+        <span class="user-badge">Citizen</span>
+      </div>
+      <div class="auth-tabs">
+        <button class="auth-tab ${tab==='login'?'active':''}" id="tab-login">Sign In</button>
+        <button class="auth-tab ${tab==='signup'?'active':''}" id="tab-signup">Create Account</button>
+      </div>
+      <div id="auth-form-container"></div>
+    `);
+
+    $('#auth-back').onclick = renderRoleChoice;
+
+    function renderCitizenTab(currentTab){
+      $('#tab-login').className = `auth-tab ${currentTab==='login'?'active':''}`;
+      $('#tab-signup').className = `auth-tab ${currentTab==='signup'?'active':''}`;
+
+      if(currentTab === 'login'){
+        $('#auth-form-container').innerHTML = `
+          <form id="login-form">
+            <div class="field">
+              <label for="login-email">Email address</label>
+              <input type="email" id="login-email" required placeholder="you@example.com">
+            </div>
+            <div class="field">
+              <label for="login-password">Password</label>
+              <input type="password" id="login-password" required placeholder="••••••••">
+            </div>
+            <div class="modal-actions">
+              <button class="btn primary" type="submit">Sign In</button>
+            </div>
+          </form>
+        `;
+
+        $('#login-form').onsubmit = async e => {
+          e.preventDefault();
+          const btn = $('[type="submit"]', e.target);
+          btn.disabled = true;
+          try {
+            const res = await request('auth/login', {
+              email: $('#login-email').value.trim(),
+              password: $('#login-password').value
+            });
+            if(res.user?.role === 'admin' || res.user?.role === 'staff'){
+              await request('auth/logout', {});
+              throw new Error('This is an administrator account. Please sign in through the Admin path.');
+            }
+            await load();
+            closeModal();
+            shell();
+            toast(`Welcome back, ${state.actor?.name || 'Citizen'}!`);
+          } catch(err) {
+            errorBox(err.message);
+            btn.disabled = false;
+          }
+        };
+      } else {
+        $('#auth-form-container').innerHTML = `
+          <form id="signup-form">
+            <div class="notice">Public registration creates a verified Citizen account to report and verify issues.</div>
+            <div class="field">
+              <label for="signup-name">Full name</label>
+              <input type="text" id="signup-name" required minlength="2" placeholder="e.g. Maya Rao">
+            </div>
+            <div class="field">
+              <label for="signup-email">Email address</label>
+              <input type="email" id="signup-email" required placeholder="you@example.com">
+            </div>
+            <div class="field">
+              <label for="signup-password">Password</label>
+              <input type="password" id="signup-password" required minlength="6" placeholder="At least 6 characters">
+            </div>
+            <div class="modal-actions">
+              <button class="btn primary" type="submit">Create Account</button>
+            </div>
+          </form>
+        `;
+
+        $('#signup-form').onsubmit = async e => {
+          e.preventDefault();
+          const btn = $('[type="submit"]', e.target);
+          btn.disabled = true;
+          try {
+            await request('auth/signup', {
+              name: $('#signup-name').value.trim(),
+              email: $('#signup-email').value.trim(),
+              password: $('#signup-password').value
+            });
+            await load();
+            closeModal();
+            shell();
+            toast(`Account created! Welcome to CivicTrack, ${state.actor?.name}.`);
+          } catch(err) {
+            errorBox(err.message);
+            btn.disabled = false;
+          }
+        };
+      }
+    }
+
+    $('#tab-login').onclick = () => renderCitizenTab('login');
+    $('#tab-signup').onclick = () => renderCitizenTab('signup');
+    renderCitizenTab(tab);
+  }
+
+  function renderAdminPath(){
+    modal('Admin Sign In', 'Municipal staff and ward officer access.', `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <button class="tiny-link" id="auth-back" type="button">← Back</button>
+        <span class="user-badge">Admin</span>
+      </div>
+      <form id="admin-login-form">
+        <div class="field">
+          <label for="admin-login-email">Username or email</label>
+          <input type="text" id="admin-login-email" required placeholder="admin.ward1@navanagar.gov">
+        </div>
+        <div class="field">
+          <label for="admin-login-password">Password</label>
+          <input type="password" id="admin-login-password" required placeholder="••••••••">
+        </div>
+        <div class="modal-actions">
+          <button class="btn primary" type="submit">Sign In</button>
+        </div>
+      </form>
+    `);
+
+    $('#auth-back').onclick = renderRoleChoice;
+
+    $('#admin-login-form').onsubmit = async e => {
+      e.preventDefault();
+      const btn = $('[type="submit"]', e.target);
+      btn.disabled = true;
+      try {
+        const res = await request('auth/login', {
+          email: $('#admin-login-email').value.trim(),
+          password: $('#admin-login-password').value
+        });
+        if(res.user?.role !== 'admin' && res.user?.role !== 'staff'){
+          await request('auth/logout', {});
+          throw new Error('This account does not have administrator privileges. Please sign in as a Citizen.');
+        }
+        await load();
+        closeModal();
+        view = 'staff';
+        shell();
+        toast(`Welcome back, ${state.actor?.name || 'Officer'}!`);
+      } catch(err) {
+        errorBox(err.message);
+        btn.disabled = false;
+      }
+    };
+  }
+
+  if(initialView === 'admin') renderAdminPath();
+  else if(initialView === 'citizen') renderCitizenPath('login');
+  else renderRoleChoice();
+}
+
+function gpsFields(ward=1){
+  const w=state.wards.find(w=>w.id===ward)||state.wards[0]||{lat:12.96,lng:77.57};
+  return `<div class="field"><label for="demo-ward">Demo location</label><select id="demo-ward"><option value="">Choose a fictional ward…</option>${state.wards.map(x=>`<option value="${x.id}" ${x.id===ward?'selected':''}>${x.name} · ward center</option>`).join('')}</select><small>Uses simulated GPS in fictional Navanagar. Real GPS may be outside the demo city.</small></div><div class="two-col"><div class="field"><label for="latitude">Latitude</label><input id="latitude" type="number" step="any" required min="-90" max="90" value="${w.lat}"></div><div class="field"><label for="longitude">Longitude</label><input id="longitude" type="number" step="any" required min="-180" max="180" value="${w.lng}"></div></div><button class="btn" type="button" id="use-gps">${icon('locate')} Use my GPS location</button><p class="sub" id="location-note" style="margin-top:8px">Location: simulated ward center.</p>`;
+}
+
+function bindGPS(){
+  const d=$('#demo-ward');
+  if(d)d.onchange=()=>{
+    const w=state.wards.find(w=>w.id===+d.value);
+    if(w){$('#latitude').value=w.lat;$('#longitude').value=w.lng;$('#location-note').textContent='Location: simulated ward center.';}
+  };
+  const btn=$('#use-gps');
+  if(btn)btn.onclick=()=>{
+    if(!navigator.geolocation)return errorBox('Your browser does not support GPS. Choose a demo location.');
+    btn.disabled=true;
+    $('#location-note').textContent='Getting your GPS location…';
+    navigator.geolocation.getCurrentPosition(p=>{$('#latitude').value=p.coords.latitude;$('#longitude').value=p.coords.longitude;d.value='';$('#location-note').textContent=`Real GPS acquired (±${Math.round(p.coords.accuracy)} m).`;btn.disabled=false;},()=>{errorBox('GPS was unavailable or denied. Choose a demo ward location to continue.');$('#location-note').textContent='GPS unavailable. Demo locations are available.';btn.disabled=false;},{enableHighAccuracy:true,timeout:10000});
+  };
+}
+
+function photoField(){
+  return `<div class="field"><label for="photo">Photo evidence <span style="color:#97a289">· required</span></label><div class="photo-upload">${icon('camera')}<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small>JPG, PNG or WebP. Saved securely to Supabase Storage.</small><img id="photo-preview" class="photo-preview" alt="Photo preview" hidden></div></div>`;
+}
+
+async function readPhoto(file){
+  if(!file)throw new Error('Choose a photo before submitting.');
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type))throw new Error('Please use a JPG, PNG or WebP image.');
+  if(file.size>15000000)throw new Error('Choose a photo smaller than 15 MB.');
+  const url=URL.createObjectURL(file);
+  try{
+    const img=new Image();
+    img.src=url;
+    await img.decode();
+    const scale=Math.min(1,1100/img.width,1100/img.height);
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(img.width*scale);
+    canvas.height=Math.round(img.height*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    let photo=canvas.toDataURL('image/jpeg',.78);
+    if(photo.length>940000)photo=canvas.toDataURL('image/jpeg',.45);
+    if(photo.length>940000)throw new Error('Photo is too large after compression. Choose a smaller image.');
+    return photo;
+  }finally{URL.revokeObjectURL(url);}
+}
+
+function bindPhoto(){
+  const input=$('#photo');
+  input.onchange=async()=>{
+    try{
+      const image=await readPhoto(input.files[0]);
+      $('#photo-preview').src=image;
+      $('#photo-preview').hidden=false;
+    }catch(e){input.value='';$('#photo-preview').hidden=true;errorBox(e.message);}
+  };
+}
+
+function reportModal(){
+  if(!state.actor){
+    authModal('citizen');
+    toast('Please sign in or register to report an issue.');
+    return;
+  }
+  if(state.actor.role!=='citizen'){
+    toast('Only citizen accounts can report new issues. Please sign in as a citizen.');
+    return;
+  }
+
+  modal('Let’s make it better.','Tell us what needs attention. Your report will be visible to the community.',`
+    <form id="report-form">
+      <div class="field"><label for="title">What’s the issue?</label><input id="title" placeholder="e.g. Deep pothole near Lakeview bus stop" minlength="5" maxlength="100" required></div>
+      <div class="field"><label for="category">Category</label><select id="category" required><option value="">Select a category</option>${state.categories.map(c=>`<option>${c}</option>`).join('')}</select></div>
+      <div class="field"><label for="description">A little more detail</label><textarea id="description" placeholder="Describe the issue and a nearby landmark…" required minlength="15" maxlength="2000"></textarea></div>
+      ${photoField()}
+      ${gpsFields()}
+      <div class="modal-actions">
+        <button class="btn" type="button" id="cancel-report">Cancel</button>
+        <button class="btn primary" type="submit">${icon('plus')} Submit report</button>
+      </div>
+    </form>
+  `);
+  bindPhoto();
+  bindGPS();
+  $('#cancel-report').onclick=closeModal;
+  $('#report-form').onsubmit=async e=>{
+    e.preventDefault();
+    const btn=$('[type="submit"]',e.target);
+    btn.disabled=true;
+    try{
+      const data={
+        title:$('#title').value,
+        description:$('#description').value,
+        category:$('#category').value,
+        lat:+$('#latitude').value,
+        lng:+$('#longitude').value,
+        photo:await readPhoto($('#photo').files[0])
+      };
+      const c=await request('report',data);
+      await load();
+      closeModal();
+      view='complaints';
+      query='';
+      wardFilter='';
+      categoryFilter='';
+      statusFilter='All issues';
+      page=1;
+      shell();
+      toast(`Report ${c.id} saved. Your ward officer can now review it.`);
+    }catch(error){errorBox(error.message);btn.disabled=false;}
+  };
+}
+
+async function detailModal(id){
+  const c=state.complaints.find(c=>c.id===id);
+  if(!c)return;
+  modal('The story of this issue.',`${c.id} · ${esc(state.wards.find(w=>w.id===c.ward)?.name||'Ward '+c.ward)} · Reported ${fmt(c.createdAt)}`,`
+    <div class="detail-grid">
+      <div>
+        ${chip(c.status)}
+        <h3 class="detail-title">${esc(c.title)}</h3>
+        <div class="detail-meta"><span>${esc(c.category)}</span><span>·</span><span>${c.simulated?'Simulated report':'Citizen report'}</span></div>
+        <p class="detail-copy">${esc(c.description)}</p>
+        ${illustration(c)}
+        <div class="detail-meta">${icon('pin')} ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}</div>
+        ${c.fixNote?`<div class="evidence"><h3>Repair evidence</h3><p class="detail-copy">${esc(c.fixNote)}</p>${c.fixPhoto?`<img class="photo" src="${c.fixPhoto}" alt="Repair evidence">`:'<p class="sub">Simulated repair · no real photo provided.</p>'}</div>`:''}
+      </div>
+      <div>
+        <div class="timeline" id="detail-history"><h3>Status history</h3><p class="sub">Loading hash-chained log…</p></div>
+        <div id="detail-actions" style="margin-top:20px">${detailActions(c)}</div>
+      </div>
+    </div>
+  `,true);
+  bindDetail(c);
+  try{
+    auditData=await request('audit');
+    if(!activeModal||!$('#detail-history'))return;
+    const events=auditData.events.filter(e=>e.complaint===c.id);
+    $('#detail-history').innerHTML=`<h3>Status history <span class="pill">${auditData.valid?'Chain verified':'Integrity issue'}</span></h3>${events.map(e=>`<div class="timeline-entry"><strong>${esc(e.action)}</strong><small>${esc(e.actorName || state.people.find(p=>p.id===e.actor)?.name||e.actor)} · ${fullDate(e.at)}</small>${e.detail?`<small>${esc(e.detail)}</small>`:''}<div class="hash">${e.hash.slice(0,18)}…</div></div>`).join('')}`;
+  }catch(e){if($('#detail-history'))$('#detail-history').innerHTML=`<p class="sub">History could not load. ${esc(e.message)}</p>`;}
+}
+
+function detailActions(c){
+  if(c.status==='Closed')return `<div class="notice">${icon('shield')} Closed after the reporting citizen confirmed the fix.</div>`;
+  const isOfficer = state.actor?.role === 'admin' || state.actor?.role === 'staff';
+  if(isOfficer){
+    if(c.status==='Reported')return `<button class="btn primary" id="start-work">Start work on this issue</button>`;
+    if(c.status==='In progress')return `<button class="btn primary" id="submit-fix">${icon('camera')} Submit a completed repair</button>`;
+    if(c.status==='Awaiting verification')return `<div class="notice">Waiting for the reporter to verify</div>`;
+    return `<div class="notice">Citizens must verify this repair. Staff cannot close complaints.</div>`;
+  }
+  if(c.status==='Awaiting verification'){
+    const isReporter = state.actor?.role === 'citizen' && String(state.actor.id) === String(c.reporter);
+    if(isReporter){
+      const alreadyVoted = c.votes && c.votes.some(v => String(v.actor) === String(state.actor.id));
+      if(alreadyVoted) return '<div class="notice">You have already submitted your decision for this repair.</div>';
+      return `<div class="notice">A repair has been submitted for your report. Did this fix the issue?</div><form id="verify-form">${gpsFields(c.ward)}<div class="modal-actions"><button class="btn danger" type="submit" name="vote" value="no">Not fixed</button><button class="btn primary" type="submit" name="vote" value="yes">${icon('check')} Confirm fixed</button></div></form>`;
+    }
+    return `<div class="notice">Waiting for the reporter to verify</div>`;
+  }
+  return `<p class="sub">The ward officer will update this report as work progresses.</p>`;
+}
+
+function bindDetail(c){
+  bindGPS();
+  if($('#choose-persona'))$('#choose-persona').onclick=()=>authModal('citizen');
+  if($('#start-work'))$('#start-work').onclick=async()=>{
+    try{
+      await request('status',{id:c.id,status:'In progress'});
+      await load();
+      shell();
+      detailModal(c.id);
+      toast('Work started. The status log has been updated.');
+    }catch(e){errorBox(e.message);}
+  };
+  if($('#submit-fix'))$('#submit-fix').onclick=()=>fixModal(c);
+  if($('#verify-form'))$('#verify-form').onsubmit=async e=>{
+    e.preventDefault();
+    const buttons=$$('button[type="submit"]',e.target);
+    buttons.forEach(b=>b.disabled=true);
+    try{
+      const confirmed = e.submitter.value==='yes';
+      const result=await request('verify',{
+        id:c.id,
+        confirmed,
+        lat:+$('#latitude').value,
+        lng:+$('#longitude').value
+      });
+      await load();
+      shell();
+      detailModal(c.id);
+      toast(result.status==='Closed'?'Fix confirmed. This complaint is now closed.':'Issue marked as not fixed. The complaint has been reopened.');
+    }catch(error){errorBox(error.message);buttons.forEach(b=>b.disabled=false);}
+  };
+}
+
+function fixModal(c){
+  modal('A repair ready for a second look.','Add evidence of the fix. The original reporter will decide whether it is complete.',`
+    <form id="fix-form">
+      <div class="notice">${esc(c.title)} · ${c.id}</div>
+      <div class="field"><label for="fix-note">What was repaired?</label><textarea id="fix-note" required minlength="10" maxlength="2000" placeholder="Describe the work completed…"></textarea></div>
+      ${photoField()}
+      <div class="modal-actions"><button class="btn primary" type="submit">Request reporter verification ${icon('arrow')}</button></div>
+    </form>
+  `);
+  bindPhoto();
+  $('#fix-form').onsubmit=async e=>{
+    e.preventDefault();
+    const btn=$('[type="submit"]',e.target);
+    btn.disabled=true;
+    try{
+      await request('status',{
+        id:c.id,
+        status:'Awaiting verification',
+        note:$('#fix-note').value,
+        photo:await readPhoto($('#photo').files[0])
+      });
+      await load();
+      closeModal();
+      shell();
+      toast('Repair submitted. The reporting citizen can now verify the fix.');
+    }catch(error){errorBox(error.message);btn.disabled=false;}
+  };
+}
+
+function wardModal(id){
+  const w=state.wards.find(w=>w.id===id);
+  if(!w)return;
+  const points=state.snapshots.slice(-30).map((s,i)=>({x:20+i*16,y:130-(s.scores.find(x=>x.ward===id)?.score??0),day:s.day}));
+  modal(`${w.name}, in the open.`,`Ward ${String(w.id).padStart(2,'0')} · ${w.total} reported issues`, `
+    <div class="two-col">
+      <div><p class="eyebrow">ACCOUNTABILITY SCORE</p><div class="stat-number" style="font-size:52px">${w.score}<small> / 100</small></div><p class="sub">${delta(w)>=0?'+':''}${delta(w)} points over 7 days</p></div>
+      <div><p class="detail-copy">${w.closed} citizen-verified fixes<br>${w.pending} issues still open<br>${w.avgDays===null?'No closed issues yet':w.avgDays+' days average fix time'}<br>${w.rate}% of reports verified closed</p></div>
+    </div>
+    <div class="evidence">
+      <h3>30-day score trend</h3>
+      <svg class="chart" viewBox="0 0 500 160" role="img" aria-label="30-day accountability trend for ${w.name}">
+        <path d="M20 30H485 M20 80H485 M20 130H485" stroke="#e7ecdd"/>
+        <text x="0" y="32" font-size="8" fill="#a0ab94">100</text>
+        <text x="0" y="82" font-size="8" fill="#a0ab94">50</text>
+        <text x="0" y="132" font-size="8" fill="#a0ab94">0</text>
+        <path d="M${points[0]?.x||20} 130 ${points.map(p=>`L${p.x} ${p.y}`).join(' ')} L${points.at(-1)?.x||485} 130Z" fill="#e6eed9"/>
+        <path d="${points.map((p,i)=>`${i?'L':'M'}${p.x} ${p.y}`).join(' ')}" stroke="#6e9160" fill="none" stroke-width="2"/>
+        <text x="20" y="153" font-size="9" fill="#9aa48d">${points[0]?fmt(points[0].day+'T00:00:00Z'):'Day 1'}</text>
+        <text x="455" y="153" font-size="9" fill="#9aa48d">Today</text>
+      </svg>
+      <p class="sub">Historical trends snapshot daily scores calculated with the weighted scoring formula.</p>
+    </div>
+    ${w.liveScore!==w.score?`<p class="pending-note">Current live metrics calculate to ${w.liveScore}. The public score updates nightly.</p>`:''}
+    <div class="modal-actions"><button class="btn primary" id="ward-issues">Explore ${w.name} issues ${icon('arrow')}</button></div>
+  `);
+  $('#ward-issues').onclick=()=>{closeModal();view='complaints';wardFilter=String(w.id);page=1;query='';statusFilter='All issues';shell();};
+}
+
+async function auditModal(){
+  modal('A trace you can check.','Every report, transition and vote is cryptographically linked by SHA-256.',`<div id="audit-result" class="notice">Checking the server’s status log…</div>`);
+  try{
+    const data=await request('audit');
+    if(!$('#audit-result'))return;
+    $('#audit-result').innerHTML=`<strong>${data.valid?'✓ Status chain verified':'Integrity check failed'}</strong><p>${data.checked} linked entries checked${data.brokenAt?`, first mismatch at entry ${data.brokenAt}`:''}.</p><p class="hash">Latest hash: ${data.head||'unavailable'}</p><p>All entries in <code>complaint_status_log</code> are protected with database triggers preventing any updates or deletions.</p>`;
+  }catch(e){if($('#audit-result'))$('#audit-result').textContent=e.message;}
+}
+
 try{await load();shell();}catch(e){$('#app').innerHTML=`<div class="empty"><h1>CivicTrack couldn’t connect.</h1><p>${esc(e.message)}</p><button class="btn" onclick="location.reload()">Try again</button></div>`;}

@@ -4,3 +4,6 @@ dist/
 node_modules/
 .sites-runtime/
 outputs/
+.env
+.env.local
+.env.*.local
