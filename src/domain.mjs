@@ -35,14 +35,14 @@ export async function seed(now=new Date()) {
  const s={complaints:[],events:[],snapshots:[],lastScoreDay:null};
  const titles=['Deep pothole near the bus stop','Streetlight out on Market Road','Garbage piling up near the park','Blocked drain on Station Road','Damaged benches at neighborhood park','Uneven pavement by the school','Flickering light at the crossing','Uncollected waste on Temple Lane'];
  for(const w of WARDS)for(let j=0;j<12;j++){
-  const id=`CT-${String(w.id*100+j+1).padStart(4,'0')}`,age=3+j*2;
+  const id=`CT-${String(w.id*100+j+1).padStart(4,'0')}`,age=3+j*2,reporter=PEOPLE[j%3].id;
   const status=j<(10-Math.floor(w.id/2))?'Closed':j===10?'Awaiting verification':j===11?'Reported':'In progress';
   const createdAt=new Date(+now-age*86400000).toISOString();const fixedAt=new Date(+now-(age-2)*86400000).toISOString();const closedAt=status==='Closed'?new Date(+now-(age-3)*86400000).toISOString():null;
-  const c={id,title:titles[(j+w.id)%titles.length],description:'A resident reported this issue near a busy neighborhood route. Please inspect the location and make the area safe for pedestrians.',category:CATEGORIES[[0,1,2,3,4,0,1,2][(j+w.id)%titles.length]],ward:w.id,lat:w.lat+(j%3-1)*.0004,lng:w.lng+(j%2)*.0003,reporter:'resident',createdAt,status,photo:null,simulated:true,round:1,votes:status==='Closed'?[{actor:'arjun',confirmed:true},{actor:'sana',confirmed:true}]:[],fixNote:status==='Closed'||status==='Awaiting verification'?'Repair completed and area cleared. Ready for a neighborhood check.':'',fixPhoto:null,fixedAt:status==='Closed'||status==='Awaiting verification'?fixedAt:null,closedAt};
-  s.complaints.push(c);await append(s,id,'Reported','resident',createdAt,'Simulated seed report');
+  const c={id,title:titles[(j+w.id)%titles.length],description:'A resident reported this issue near a busy neighborhood route. Please inspect the location and make the area safe for pedestrians.',category:CATEGORIES[[0,1,2,3,4,0,1,2][(j+w.id)%titles.length]],ward:w.id,lat:w.lat+(j%3-1)*.0004,lng:w.lng+(j%2)*.0003,reporter,createdAt,status,photo:null,simulated:true,round:1,votes:status==='Closed'?[{actor:reporter,confirmed:true}]:[],fixNote:status==='Closed'||status==='Awaiting verification'?'Repair completed and area cleared. Ready for a neighborhood check.':'',fixPhoto:null,fixedAt:status==='Closed'||status==='Awaiting verification'?fixedAt:null,closedAt};
+  s.complaints.push(c);await append(s,id,'Reported',reporter,createdAt,'Simulated seed report');
   if(status!=='Reported')await append(s,id,'In progress','staff',new Date(+new Date(createdAt)+86400000).toISOString());
   if(c.fixedAt)await append(s,id,'Awaiting verification','staff',fixedAt,'Simulated repair');
-  if(status==='Closed'){await append(s,id,'Fix confirmed','arjun',closedAt);await append(s,id,'Fix confirmed','sana',closedAt);await append(s,id,'Closed','system',closedAt,'Two distinct nearby citizens confirmed the fix');}
+  if(status==='Closed'){await append(s,id,'Fix confirmed',reporter,closedAt);await append(s,id,'Closed','system',closedAt,'Fix confirmed by the reporting citizen');}
  }
  const current=scores(s);for(let d=29;d>=1;d--){const date=new Date(+now-d*86400000);s.snapshots.push({day:dayKey(date),at:date.toISOString(),simulated:true,scores:current.map(w=>({ward:w.id,score:Math.max(0,w.score-Math.round(d*.35)+Math.round(Math.sin(d+w.id)*3))}))});}
  snapshot(s,now);return s;
@@ -68,11 +68,21 @@ export async function mutate(s,action,body,actor,now=new Date()){
   c.status=body.status;await append(s,c.id,c.status,actor.id,at,c.fixNote);return c;
  }
  if(action==='verify'){
-  check(actor.role==='citizen','Only citizens can verify repairs.',403);check(c.status==='Awaiting verification','This complaint is not awaiting verification.');check(actor.id!==c.reporter,'You cannot verify your own report.',403);check(!c.votes.some(v=>v.actor===actor.id),'You have already voted on this repair.',409);
-  check(distance(location(body),c)<=500,'You must be within 500 meters of the complaint to verify.',403);check(typeof body.confirmed==='boolean','Choose whether the issue is fixed.');
-  c.votes.push({actor:actor.id,confirmed:body.confirmed,at,round:c.round});await append(s,c.id,body.confirmed?'Fix confirmed':'Fix rejected',actor.id,at,`Repair round ${c.round}; within 500 m`);
-  if(!body.confirmed){c.status='In progress';c.round++;c.votes=[];c.fixedAt=null;await append(s,c.id,'Reopened','system',at,'Citizen reports the issue is still present');}
-  else if(c.votes.filter(v=>v.confirmed).length>=2){c.status='Closed';c.closedAt=at;await append(s,c.id,'Closed','system',at,'Two distinct nearby citizens confirmed the fix');}
+  check(actor.role==='citizen','Only the citizen who reported this complaint can verify it.',403);
+  check(String(actor.id)===String(c.reporter),'Only the citizen who reported this complaint can verify it.',403);
+  check(!c.votes.some(v=>String(v.actor)===String(actor.id)),'You have already submitted a decision for this complaint.',409);
+  check(c.status==='Awaiting verification','This complaint is not awaiting verification.');
+  check(distance(location(body),c)<=500,'You must be within 500 meters of the complaint to verify.',403);
+  check(typeof body.confirmed==='boolean','Choose whether the issue is fixed.');
+  c.votes.push({actor:actor.id,confirmed:body.confirmed,at,round:c.round});
+  await append(s,c.id,body.confirmed?'Fix confirmed':'Fix rejected',actor.id,at,`Verification by reporter; round ${c.round}`);
+  if(!body.confirmed){
+   c.status='In progress';c.round++;c.votes=[];c.fixedAt=null;
+   await append(s,c.id,'Reopened','system',at,'Citizen reports the issue is still present');
+  }else{
+   c.status='Closed';c.closedAt=at;
+   await append(s,c.id,'Closed','system',at,'Fix confirmed by the reporting citizen');
+  }
   return c;
  }
  throw new AppError('Unknown action.',404);
