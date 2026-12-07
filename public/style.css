@@ -50,3 +50,37 @@
   font-weight: 600;
   text-transform: uppercase;
 }
+
+/* Ward boundary map and score key */
+.map-ward-key{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:14px 0}
+.map-ward-key-row{display:flex;align-items:center;gap:9px;text-align:left;border:1px solid #e8e8dc;border-radius:8px;background:#fff;padding:9px 10px;color:#304337;cursor:pointer}
+.map-ward-key-row.selected{border-color:#557c62;background:#f0f5ed}
+.map-ward-key-row strong{margin-left:auto;font-size:12px}
+.ward{stroke:#fff;stroke-width:2;cursor:pointer;transition:filter .15s,stroke-width .15s}
+.ward:hover,.ward.selected{stroke:#174b3b;stroke-width:4;filter:brightness(1.06)}
+.map-number{font-size:13px;font-weight:700;fill:#203a2d;paint-order:stroke;stroke:#fff;stroke-width:3px;stroke-linejoin:round}
+
+/* CivicTrack public welcome page */
+.welcome-screen{min-height:100svh;position:relative;isolation:isolate;overflow:hidden;display:grid;grid-template-rows:auto 1fr;padding:26px clamp(20px,5vw,76px) 22px;background:radial-gradient(ellipse at 50% 45%,#fff 0,#f8faf4 49%,#eef3e7 100%);color:var(--ink)}
+.welcome-screen:before,.welcome-screen:after{content:"";position:absolute;border:1px solid #dfe8d7;border-radius:50%;pointer-events:none;z-index:-1}
+.welcome-screen:before{width:min(76vw,970px);aspect-ratio:1;left:50%;top:51%;transform:translate(-50%,-50%)}
+.welcome-screen:after{width:min(63vw,790px);aspect-ratio:1;left:50%;top:51%;transform:translate(-50%,-50%)}
+.welcome-header{width:min(100%,1320px);margin:0 auto;display:flex;align-items:center;justify-content:space-between;position:relative;z-index:2}
+.welcome-location{display:flex;align-items:center;gap:8px;color:#718072;font-size:12px;letter-spacing:.04em}.welcome-location .icon{width:17px;height:17px;color:#78916c}
+.welcome-signin{display:flex;align-items:center;gap:12px;padding:10px 16px;border:1px solid #dce5d5;border-radius:999px;background:#ffffffb8;color:var(--green);font-size:12px;font-weight:650;transition:background .2s,transform .2s}.welcome-signin:hover{background:#fff;transform:translateY(-1px)}
+.welcome-main{min-height:600px;display:grid;place-items:center;position:relative;padding:70px 0 50px}
+.welcome-copy{width:min(100%,980px);position:relative;z-index:1;text-align:center}
+.welcome-map-art{position:absolute;width:min(69vw,800px);height:min(65vh,650px);right:max(-18vw,-190px);top:50%;transform:translateY(-50%);opacity:.18;filter:saturate(.8);z-index:0;pointer-events:none}
+.welcome-map-shape{fill:#d8e7ce;stroke:#75936c;stroke-width:1.4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.welcome-eyebrow{display:inline-flex;align-items:center;gap:10px;margin:0 0 24px;color:#74836f;font-size:14px;font-weight:700;letter-spacing:.18em}.welcome-eyebrow span{width:8px;height:8px;border-radius:50%;background:#83a56e;box-shadow:0 0 0 4px #e7efdf}
+.welcome-copy h1{margin:0;color:#173f33;font:800 clamp(5.5rem,13vw,10rem)/.98 Manrope,'DM Sans',sans-serif;letter-spacing:-.09em}.welcome-copy h1 span{color:#9fbd77}
+.welcome-tagline{margin:27px 0 15px;color:#42614f;font:650 clamp(25px,2.6vw,36px)/1.35 Manrope,'DM Sans',sans-serif;letter-spacing:-.025em}
+.welcome-description{max-width:740px;margin:0 auto;color:#7b887b;font-size:18px;line-height:1.8}
+.welcome-actions{display:flex;justify-content:center;gap:14px;flex-wrap:wrap;margin-top:34px}.welcome-actions .btn{min-height:60px;padding:0 28px;border-radius:8px;font-size:15px;background:#173f33;border-color:#173f33;color:#fff;box-shadow:0 8px 20px #174b3b24}.welcome-actions .btn:hover{background:#225544;border-color:#225544}.welcome-actions .welcome-primary .icon,.welcome-actions .welcome-secondary .icon{margin-left:9px;width:19px}
+.welcome-public{display:flex;justify-content:center;align-items:center;gap:8px;margin:26px 0 0;color:#879485;font-size:13px}.welcome-public .icon{width:17px;height:17px;color:#77936b}
+.welcome-footer{width:min(100%,850px);margin:0 auto;display:flex;justify-content:center;gap:clamp(18px,5vw,70px);padding:15px 10px;border-top:1px solid #e0e8d9;color:#879184;font-size:10px;letter-spacing:.035em}.welcome-footer span{display:flex;align-items:center;gap:7px}.welcome-footer span:before{content:"";width:5px;height:5px;border-radius:50%;background:#91a87b}
+.welcome-back{margin-bottom:17px;padding:8px 11px;color:#174b3b;background:#fff}.welcome-back span{font-size:19px;line-height:12px}.auth-role-choice,.auth-role-choice.btn.primary{background:#9fbd77;border-color:#9fbd77;color:#173f33;box-shadow:none}.auth-role-choice:hover,.auth-role-choice.btn.primary:hover{background:#abc985;border-color:#abc985;color:#173f33}
+.focused-content{min-height:100svh;padding:clamp(22px,4vw,54px);background:radial-gradient(ellipse at 50% 0,#fff 0,#f7f9f2 65%,#eef3e7 100%)}.focused-content>.page-head,.focused-content>.notice,.focused-content>.panel,.focused-content>.map-page-grid{width:min(100%,1500px);margin-left:auto;margin-right:auto}.focused-content>.page-head{margin-bottom:28px}.focused-content .page-head h1{font-size:clamp(30px,3vw,42px)}.focused-content>.notice{margin-bottom:18px}.focused-content .page-head .welcome-back{margin:0 0 20px;padding:9px 13px}.focused-content>.panel{margin-bottom:0}.map-page-grid{display:block;width:min(100%,1500px);margin:0 auto}.map-page-grid>.panel{width:100%}.map-page-grid .city-map{height:clamp(430px,60vh,680px);min-height:390px}
+@media(max-width:650px){.welcome-screen{padding:20px 18px 15px}.welcome-main{min-height:calc(100svh - 100px);padding:45px 0 35px}.welcome-copy h1{font-size:clamp(4.4rem,17vw,6.5rem)}.welcome-eyebrow{font-size:10px;letter-spacing:.12em}.welcome-tagline{font-size:clamp(22px,6vw,28px)}.welcome-description{max-width:390px;font-size:15px}.welcome-map-art{width:125vw;height:56vh;right:-56vw;opacity:.13}.welcome-actions{gap:9px;margin-top:24px}.welcome-actions .btn{min-height:52px;padding:0 16px;font-size:12px}.welcome-public{font-size:11px}.welcome-location{font-size:10px}.focused-content{padding:20px 14px 28px}.focused-content>.page-head{margin-bottom:18px}.focused-content .page-head h1{font-size:27px}.focused-content .page-head .sub{max-width:100%}.focused-content .page-head .welcome-back{margin-bottom:14px}.map-page-grid .city-map{height:420px;min-height:340px}}
+@media(max-width:380px){.welcome-main{min-height:calc(100svh - 140px)}.welcome-tagline{font-size:18px}}
+@media(prefers-reduced-motion:reduce){.welcome-signin{transition:none}}

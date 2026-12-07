@@ -1,5 +1,5 @@
 import { seed, snapshot, scores, audit, mutate, PEOPLE, WARDS, CATEGORIES, AppError } from './domain.mjs';
-import { isDbConfigured } from './db.mjs';
+import { isDbConfigured, query } from './db.mjs';
 import { getActorFromRequest, registerCitizen, loginUser } from './auth.mjs';
 import {
   getFullState,
@@ -9,6 +9,7 @@ import {
 } from './repository.mjs';
 import { verifyStatusLogChain } from './audit.mjs';
 import { recalculateAllWardScores } from './scoring.mjs';
+import { checkCivicImage, issueImageApproval, verifyImageApproval, ImageCheckError } from './image-check.mjs';
 
 export const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), {
@@ -60,7 +61,7 @@ export async function api(request, repo = null) {
     let actor = getActorFromRequest(request);
 
     // 2. Fallback to legacy cookie for domain test compatibility
-    if (!actor) {
+    if (!actor && (repo || !isDbConfigured())) {
       const legacyId = request.headers.get('cookie')?.match(/(?:^|; )civic_persona=([^;]+)/)?.[1];
       actor = PEOPLE.find(p => p.id === legacyId) || null;
     }
@@ -108,6 +109,7 @@ export async function api(request, repo = null) {
 
     // Demo persona / session endpoint (kept for backward compatibility & testing)
     if (path === '/api/session' && request.method === 'POST') {
+      if (!repo && isDbConfigured()) throw new AppError('Demo sign-in is disabled. Use your CivicTrack account.', 404);
       const body = await request.json();
       const person = PEOPLE.find(p => p.id === body.id);
       if (body.id !== null && !person) throw new AppError('Unknown demo identity.');
@@ -125,20 +127,23 @@ export async function api(request, repo = null) {
       if (repo) {
         await nightly(repo);
         const s = JSON.parse((await repo.read()).body);
-        const latest = s.snapshots.at(-1);
+        const snapshots = s.snapshots.filter(x => !x.simulated);
+        const latest = snapshots.at(-1);
+        const isOfficer = actor && (actor.role === 'admin' || actor.role === 'staff');
+        const visibleComplaints = s.complaints.filter(c => !c.simulated && (!isOfficer || String(c.ward) === String(actor.ward_id)));
         const current = scores(s).map(w => ({
           ...w,
           liveScore: w.score,
-          score: latest.scores.find(x => x.ward === w.id)?.score ?? 0
+          score: w.score
         }));
         return json({
           actor,
           people: PEOPLE,
           wards: current,
           categories: CATEGORIES,
-          complaints: s.complaints,
-          snapshots: s.snapshots,
-          lastScoreAt: latest.at,
+          complaints: visibleComplaints,
+          snapshots,
+          lastScoreAt: latest?.at ?? new Date().toISOString(),
           demo: true
         });
       }
@@ -153,12 +158,20 @@ export async function api(request, repo = null) {
     if (path === '/api/audit' && request.method === 'GET') {
       if (repo) {
         const s = JSON.parse((await repo.read()).body);
-        return json({ ...await audit(s), events: s.events });
+        const result = await audit(s);
+        const isOfficer = actor && (actor.role === 'admin' || actor.role === 'staff');
+        const visibleIds = new Set(s.complaints.filter(c => !c.simulated && (!isOfficer || String(c.ward) === String(actor.ward_id))).map(c => c.id));
+        return json({ ...result, events: s.events.filter(e => e.complaint && visibleIds.has(e.complaint)) });
       }
 
       if (isDbConfigured()) {
         const auditResult = await verifyStatusLogChain();
-        return json(auditResult);
+        const isOfficer = actor && (actor.role === 'admin' || actor.role === 'staff');
+        const visible = isOfficer
+          ? (actor.ward_id == null ? { rows: [] } : await query('SELECT id FROM complaints WHERE ward_id = $1 AND simulated IS NOT TRUE', [actor.ward_id]))
+          : await query('SELECT id FROM complaints WHERE simulated IS NOT TRUE');
+        const visibleIds = new Set(visible.rows.map(row => row.id));
+        return json({ ...auditResult, events: auditResult.events.filter(e => e.complaint && visibleIds.has(e.complaint)) });
       }
     }
 
@@ -189,6 +202,15 @@ export async function api(request, repo = null) {
       if (raw.length > 1100000) throw new AppError('Upload is too large.', 413);
       const body = JSON.parse(raw);
 
+      if (path === '/api/report') {
+        if (!actor || actor.role !== 'citizen') throw new AppError('Sign in with a citizen account to report an issue.', 401);
+        const approvedInput = { ...body, actorId: actor.id };
+        if (!verifyImageApproval(approvedInput, body.imageApproval)) {
+          throw new AppError('Run the photo relevance check again before submitting this report.', 409);
+        }
+        delete body.imageApproval;
+      }
+
       if (repo) {
         const result = await transact(repo, s => mutate(s, path.slice(5), body, actor));
         return json(result, 200);
@@ -212,9 +234,25 @@ export async function api(request, repo = null) {
       }
     }
 
+    // Check the image before it is saved with a complaint. Approval is short-lived
+    // and bound to this citizen, exact image, category, and description.
+    if (path === '/api/report/image-check' && request.method === 'POST') {
+      if (!actor || actor.role !== 'citizen') throw new AppError('Sign in with a citizen account to check a report photo.', 401);
+      if (Number(request.headers.get('content-length') || 0) > 1100000) throw new AppError('Photo is too large.', 413);
+      const raw = await request.text();
+      if (raw.length > 1100000) throw new AppError('Photo is too large.', 413);
+      const body = JSON.parse(raw);
+      const verdict = await checkCivicImage(body);
+      const imageApproval = verdict.decision === 'relevant'
+        ? issueImageApproval({ ...body, actorId: actor.id })
+        : null;
+      return json({ ...verdict, imageApproval });
+    }
+
     throw new AppError('Endpoint not found.', 404);
   } catch (e) {
     if (e instanceof SyntaxError) return json({ error: 'Invalid JSON request.' }, 400);
+    if (e instanceof ImageCheckError) return json({ error: e.message }, e.status);
     if (!(e instanceof AppError)) console.error(e);
     return json({ error: e instanceof AppError ? e.message : 'Server error. Please try again.' }, e.status || 500);
   }

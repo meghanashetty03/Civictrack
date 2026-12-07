@@ -3,6 +3,7 @@ import { appendStatusLog } from './audit.mjs';
 import { uploadPhoto } from './storage.mjs';
 import { calculateWardMetrics, calculateScoreFormula } from './scoring.mjs';
 import { AppError } from './domain.mjs';
+import { emailReporter, emailWardOfficers } from './notifications.mjs';
 
 export const CATEGORIES = [
   'Roads & potholes',
@@ -21,7 +22,7 @@ export function calculateDistance(a, b) {
 }
 
 export async function getAllWards() {
-  const res = await query('SELECT * FROM wards ORDER BY id ASC');
+  const res = await query('SELECT * FROM wards WHERE active = TRUE ORDER BY id ASC');
   return res.rows;
 }
 
@@ -30,6 +31,7 @@ export async function getComplaintsWithVotes() {
     SELECT c.*, w.name as ward_name 
     FROM complaints c
     JOIN wards w ON c.ward_id = w.id
+    WHERE c.simulated IS NOT TRUE
     ORDER BY c.created_at DESC
   `);
 
@@ -65,6 +67,7 @@ export async function getComplaintsWithVotes() {
       category: c.category,
       ward: c.ward_id,
       wardName: c.ward_name,
+      locationNote: c.location_note || '',
       lat: c.lat,
       lng: c.lng,
       reporter: c.reporter_id ? String(c.reporter_id) : (c.reporter_name || 'resident'),
@@ -87,6 +90,7 @@ export async function getSnapshots() {
   const res = await query(`
     SELECT ws.day, ws.ward_id, ws.score, ws.simulated, ws.calculated_at
     FROM ward_scores ws
+    WHERE ws.simulated IS NOT TRUE
     ORDER BY ws.day ASC, ws.ward_id ASC
   `);
 
@@ -119,17 +123,15 @@ export async function getFullState(actor = null) {
   const enrichedWards = wards.map(w => {
     const wardComplaints = complaints.filter(c => c.ward === w.id);
     const metrics = calculateWardMetrics(wardComplaints);
-    const latestSnapshot = snapshots.length > 0 ? snapshots.at(-1) : null;
-    const historicScore = latestSnapshot?.scores.find(x => x.ward === w.id)?.score ?? metrics.score;
-
     return {
       id: w.id,
+      ward_no: w.ward_no,
       name: w.name,
       short: w.short_code,
       lat: w.lat,
       lng: w.lng,
       color: w.color,
-      score: Math.round(historicScore),
+      score: Math.round(metrics.score),
       liveScore: Math.round(metrics.score),
       total: metrics.total,
       closed: metrics.closed,
@@ -140,6 +142,10 @@ export async function getFullState(actor = null) {
   });
 
   const latestAt = snapshots.length > 0 ? snapshots.at(-1).at : new Date().toISOString();
+  const isOfficer = actor && (actor.role === 'admin' || actor.role === 'staff');
+  const visibleComplaints = isOfficer
+    ? complaints.filter(c => String(c.ward) === String(actor.ward_id))
+    : complaints;
 
   // List of public users for display
   const usersRes = await query('SELECT id, name, role, email FROM users ORDER BY name ASC');
@@ -163,20 +169,26 @@ export async function getFullState(actor = null) {
     people,
     wards: enrichedWards,
     categories: CATEGORIES,
-    complaints,
+    complaints: visibleComplaints,
     snapshots,
     lastScoreAt: latestAt,
     supabase: true
   };
 }
 
-export async function createComplaintInDb({ title, description, category, lat, lng, photo, actor }) {
+export async function createComplaintInDb({ title, description, category, ward: wardId, lat, lng, locationNote = '', photo, actor }) {
   if (!actor) throw new Error('Authentication is required to report an issue.');
   if (actor.role !== 'citizen') throw new Error('Only citizens can report issues.');
 
-  // Validate ward by location
   const wards = await getAllWards();
-  const ward = wards.find(w => Math.abs(lat - w.lat) <= 0.05 && Math.abs(lng - w.lng) <= 0.05) || wards[0];
+  const ward = wards.find(w => String(w.id) === String(wardId));
+  if (!ward) throw new AppError('Choose one of the five available wards.', 400);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    throw new AppError('Capture or enter the exact issue location before submitting.', 400);
+  }
+  if (typeof locationNote !== 'string' || locationNote.trim().length > 300) {
+    throw new AppError('Location note must be 300 characters or fewer.', 400);
+  }
 
   // Upload photo to Supabase storage bucket
   const photoUrl = await uploadPhoto(photo, 'reports');
@@ -186,9 +198,9 @@ export async function createComplaintInDb({ title, description, category, lat, l
 
   await query(
     `INSERT INTO complaints (
-       id, title, description, category, ward_id, lat, lng,
+       id, title, description, category, ward_id, lat, lng, location_note,
        reporter_id, reporter_name, status, photo_url, round, created_at, updated_at
-     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'Reported', $10, 1, $11, $11)`,
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'Reported', $11, 1, $12, $12)`,
     [
       id,
       title,
@@ -197,6 +209,7 @@ export async function createComplaintInDb({ title, description, category, lat, l
       ward.id,
       lat,
       lng,
+      locationNote.trim(),
       actor.id,
       actor.name,
       photoUrl,
@@ -213,6 +226,11 @@ export async function createComplaintInDb({ title, description, category, lat, l
     detail: 'Complaint submitted by citizen'
   });
 
+  await emailWardOfficers(query, ward.id, {
+    subject: `New CivicTrack complaint for ${ward.name}: ${id}`,
+    text: `A new civic issue has been reported in your ward.\n\n${title}\n${category}\n${description}\nLocation: ${locationNote.trim() || 'See map pin'}\nCoordinates: ${lat}, ${lng}\nMap: https://www.google.com/maps?q=${lat},${lng}\n\nOpen CivicTrack: ${process.env.APP_URL || 'http://localhost:3000'}`
+  });
+
   return {
     id,
     title,
@@ -221,6 +239,7 @@ export async function createComplaintInDb({ title, description, category, lat, l
     ward: ward.id,
     lat,
     lng,
+    locationNote: locationNote.trim(),
     reporter: actor.id,
     reporterName: actor.name,
     status: 'Reported',
@@ -237,8 +256,12 @@ export async function updateComplaintStatusInDb({ id, status, note, photo, actor
     throw new Error('Only ward officers/admins can update repair status.');
   }
 
-  const res = await query('SELECT * FROM complaints WHERE id = $1', [id]);
-  if (res.rows.length === 0) throw new Error('Complaint not found.');
+  if (actor.ward_id == null) throw new AppError('Complaint not found.', 404);
+  const res = await query(
+    'SELECT * FROM complaints WHERE id = $1 AND ward_id = $2 AND simulated IS NOT TRUE',
+    [id, actor.ward_id]
+  );
+  if (res.rows.length === 0) throw new AppError('Complaint not found.', 404);
   const complaint = res.rows[0];
 
   const validTransition =
@@ -289,6 +312,13 @@ export async function updateComplaintStatusInDb({ id, status, note, photo, actor
     detail: fixNote || ''
   });
 
+  if (status === 'Awaiting verification') {
+    await emailReporter(query, complaint.reporter_id, {
+      subject: `Please verify the repair: ${complaint.title}`,
+      text: `The ward officer has submitted repair evidence for your report (${id}). Please sign in to CivicTrack and confirm whether the issue is fixed.\n\nOpen CivicTrack: ${process.env.APP_URL || 'http://localhost:3000'}`
+    });
+  }
+
   return { ...complaint, status, fix_note: fixNote, fix_photo_url: fixPhotoUrl };
 }
 
@@ -315,14 +345,6 @@ export async function verifyComplaintInDb({ id, confirmed, lat, lng, actor }) {
 
   if (c.status !== 'Awaiting verification') {
     throw new AppError('This complaint is not awaiting verification.', 400);
-  }
-
-  // Check proximity within 500 meters if coordinates are provided
-  if (lat !== undefined && lng !== undefined && Number.isFinite(lat) && Number.isFinite(lng)) {
-    const dist = calculateDistance({ lat, lng }, { lat: c.lat, lng: c.lng });
-    if (dist > 500) {
-      throw new AppError('You must be within 500 meters of the complaint to verify.', 403);
-    }
   }
 
   const now = new Date().toISOString();
@@ -362,6 +384,11 @@ export async function verifyComplaintInDb({ id, confirmed, lat, lng, actor }) {
       actorName: 'System',
       at: now,
       detail: 'Citizen reports the issue is still present'
+    });
+
+    await emailWardOfficers(query, c.ward_id, {
+      subject: `CivicTrack complaint reopened: ${c.title}`,
+      text: `The reporting citizen marked the submitted repair as not fixed. The complaint is back in progress (round ${c.round + 1}).\n\n${c.title}\n${c.category}\n${c.description}\n\nOpen CivicTrack: ${process.env.APP_URL || 'http://localhost:3000'}`
     });
 
     return { id, status: 'In progress', round: c.round + 1 };

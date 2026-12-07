@@ -8,19 +8,19 @@ import { calculateWardMetrics } from '../src/scoring.mjs';
 dotenv.config();
 
 const WARDS_DATA = [
-  { id: 1, name: 'Lakeview', short_code: 'LV', lat: 12.96, lng: 77.57, color: '#4c8d79' },
-  { id: 2, name: 'Greenfield', short_code: 'GF', lat: 12.96, lng: 77.58, color: '#599780' },
-  { id: 3, name: 'Riverside', short_code: 'RS', lat: 12.95, lng: 77.57, color: '#8cb49a' },
-  { id: 4, name: 'Old Town', short_code: 'OT', lat: 12.95, lng: 77.58, color: '#c8c295' },
-  { id: 5, name: 'Central', short_code: 'CT', lat: 12.94, lng: 77.58, color: '#75a58e' }
+  { id: 1, ward_no: 1, name: 'Surathkal (West)', short_code: 'W01', color: '#4c8d79' },
+  { id: 2, ward_no: 18, name: 'Kavoor', short_code: 'W18', color: '#599780' },
+  { id: 3, ward_no: 31, name: 'Bejai', short_code: 'W31', color: '#8cb49a' },
+  { id: 4, ward_no: 48, name: 'Kankanady-Valencia', short_code: 'W48', color: '#c8c295' },
+  { id: 5, ward_no: 56, name: 'Mangaladevi', short_code: 'W56', color: '#75a58e' }
 ];
 
 const CITIZENS_DATA = [
-  { name: 'Maya Rao', email: 'maya.rao@navanagar.org' },
-  { name: 'Arjun Mehta', email: 'arjun.mehta@navanagar.org' },
-  { name: 'Sana Khan', email: 'sana.khan@navanagar.org' },
-  { name: 'Rohit Sharma', email: 'rohit.sharma@navanagar.org' },
-  { name: 'Priya Patel', email: 'priya.patel@navanagar.org' }
+  { name: 'Maya Rao', email: 'maya.rao@civictrack.demo' },
+  { name: 'Arjun Mehta', email: 'arjun.mehta@civictrack.demo' },
+  { name: 'Sana Khan', email: 'sana.khan@civictrack.demo' },
+  { name: 'Rohit Sharma', email: 'rohit.sharma@civictrack.demo' },
+  { name: 'Priya Patel', email: 'priya.patel@civictrack.demo' }
 ];
 
 const CATEGORIES = [
@@ -54,7 +54,7 @@ export async function runSeed() {
   console.log('--- Starting CivicTrack Seed Script ---');
 
   // Password for admin and test citizen accounts (read from environment, never hardcoded)
-  const defaultPassword = process.env.SEED_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || 'Navanagar2026!';
+  const defaultPassword = process.env.SEED_ADMIN_PASSWORD || process.env.ADMIN_PASSWORD || 'CivicTrackDemo2026!';
   const passwordHash = await bcrypt.hash(defaultPassword, 10);
 
   // 1. Clear existing seed data safely
@@ -66,12 +66,12 @@ export async function runSeed() {
   await query('ALTER TABLE complaint_status_log ENABLE TRIGGER trg_prevent_status_log_updates_deletes');
 
   // 2. Insert 5 Wards
-  console.log('2. Inserting 5 wards for fictional Navanagar...');
+  console.log('2. Inserting the five selected Mangaluru wards...');
   for (const w of WARDS_DATA) {
     await query(
-      `INSERT INTO wards (id, name, short_code, lat, lng, color)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [w.id, w.name, w.short_code, w.lat, w.lng, w.color]
+      `INSERT INTO wards (id, ward_no, name, short_code, lat, lng, active, color)
+       VALUES ($1, $2, $3, $4, NULL, NULL, TRUE, $5)`,
+      [w.id, w.ward_no, w.name, w.short_code, w.color]
     );
   }
 
@@ -80,7 +80,7 @@ export async function runSeed() {
   const admins = [];
   for (let i = 0; i < WARDS_DATA.length; i++) {
     const ward = WARDS_DATA[i];
-    const email = `admin.ward${ward.id}@navanagar.gov`;
+    const email = `officer.ward${ward.ward_no}@civictrack.demo`;
     const name = `Officer ${ward.name}`;
     const res = await query(
       `INSERT INTO users (email, password_hash, name, role, ward_id)
@@ -106,11 +106,11 @@ export async function runSeed() {
 
   // 5. Generate 150 simulated complaints across the 5 wards (30 per ward)
   // Target ward profiles:
-  // Ward 1 (Lakeview): 27 closed, 2 awaiting, 1 in progress (fast, 0 disputes) -> Top score
-  // Ward 2 (Greenfield): 21 closed, 4 awaiting, 5 in progress (moderate, 2 disputes) -> High-mid
-  // Ward 3 (Riverside): 16 closed, 4 awaiting, 10 in progress/reported (average, 4 disputes) -> Mid
-  // Ward 4 (Old Town): 10 closed, 5 awaiting, 15 in progress/reported (slow, 6 disputes) -> Low-mid
-  // Ward 5 (Central): 5 closed, 3 awaiting, 22 in progress/reported (very slow, 8 disputes) -> Low
+  // Ward 1 (Surathkal West): 27 closed, 2 awaiting, 1 in progress -> Top score
+  // Ward 18 (Kavoor): 21 closed, 4 awaiting, 5 in progress -> High-mid
+  // Ward 31 (Bejai): 16 closed, 4 awaiting, 10 in progress/reported -> Mid
+  // Ward 48 (Kankanady-Valencia): 10 closed, 5 awaiting, 15 in progress/reported -> Low-mid
+  // Ward 56 (Mangaladevi): 5 closed, 3 awaiting, 22 in progress/reported -> Low
   console.log('5. Generating 150 complaints with varied resolution times and disputes...');
 
   const wardProfiles = [
@@ -156,9 +156,9 @@ export async function runSeed() {
       const category = CATEGORIES[i % CATEGORIES.length];
       const reporter = citizens[i % citizens.length];
 
-      // Location near ward center
-      const lat = ward.lat + ((i % 5) - 2) * 0.002;
-      const lng = ward.lng + ((i % 4) - 1.5) * 0.002;
+      // These demo complaints intentionally do not claim real issue coordinates.
+      const lat = null;
+      const lng = null;
 
       let status = 'Reported';
       let hasDispute = false;
@@ -196,10 +196,10 @@ export async function runSeed() {
       // Insert complaint
       await query(
         `INSERT INTO complaints (
-           id, title, description, category, ward_id, lat, lng,
+           id, title, description, category, ward_id, lat, lng, location_note,
            reporter_id, reporter_name, status, photo_url, fix_note, fix_photo_url,
            fixed_at, closed_at, round, simulated, created_at, updated_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18)`,
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'Simulated report; no real location supplied', $8, $9, $10, $11, $12, $13, $14, $15, $16, true, $17, $18)`,
         [
           complaintId,
           title,

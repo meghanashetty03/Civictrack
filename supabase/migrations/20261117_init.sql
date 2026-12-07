@@ -7,10 +7,12 @@ CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 -- 2. Wards Table
 CREATE TABLE IF NOT EXISTS wards (
   id SERIAL PRIMARY KEY,
+  ward_no INTEGER UNIQUE,
   name TEXT NOT NULL,
   short_code TEXT NOT NULL,
-  lat DOUBLE PRECISION NOT NULL,
-  lng DOUBLE PRECISION NOT NULL,
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
   color TEXT DEFAULT '#4c8d79',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -36,8 +38,9 @@ CREATE TABLE IF NOT EXISTS complaints (
   description TEXT NOT NULL,
   category TEXT NOT NULL,
   ward_id INTEGER NOT NULL REFERENCES wards(id) ON DELETE RESTRICT,
-  lat DOUBLE PRECISION NOT NULL,
-  lng DOUBLE PRECISION NOT NULL,
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
+  location_note TEXT NOT NULL DEFAULT '',
   reporter_id UUID REFERENCES users(id) ON DELETE SET NULL,
   reporter_name TEXT,
   status TEXT NOT NULL DEFAULT 'Reported' CHECK (status IN ('Reported', 'In progress', 'Awaiting verification', 'Closed')),

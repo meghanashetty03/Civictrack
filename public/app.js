@@ -4,10 +4,11 @@ const $=(s,root=document)=>root.querySelector(s),$$=(s,root=document)=>[...root.
 const esc=(s)=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const statusClass=s=>s.toLowerCase().replaceAll(' ','');
 const chip=s=>`<span class="status ${statusClass(s)}">${esc(s)}</span>`;
+const wardTitle=w=>`Ward ${w.ward_no??w.id} · ${w.name}`;
 const categoryIcon=c=>['road','lamp','waste','water','park'][state.categories.indexOf(c)]||'file';
 const fmt=iso=>new Date(iso).toLocaleDateString('en-IN',{day:'numeric',month:'short',timeZone:'Asia/Kolkata'});
 const fullDate=iso=>new Date(iso).toLocaleString('en-IN',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'});
-let state=null,view='overview',statusFilter='All issues',categoryFilter='',wardFilter='',query='',page=1,selectedWard=null,mapZoom=1,auditData=null,lastFocus=null,activeModal=null,toastTimer;
+let state=null,wardGeoJSON=null,view='welcome',statusFilter='All issues',categoryFilter='',wardFilter='',query='',page=1,selectedWard=null,mapZoom=1,auditData=null,lastFocus=null,activeModal=null,toastTimer;
 const views=[['overview','grid','Overview'],['map','map','City map'],['leaderboard','trophy','Ward leaderboard'],['complaints','file','All complaints'],['verify','shield','Verify a fix']];
 
 async function request(path,body){
@@ -17,7 +18,10 @@ async function request(path,body){
   return data;
 }
 
-async function load(){state=await request('state');}
+async function load(){
+  state=await request('state');
+  try{const res=await fetch('/mangaluru-5-wards.geojson');wardGeoJSON=res.ok?await res.json():null;}catch{wardGeoJSON=null;}
+}
 
 function toast(message){clearTimeout(toastTimer);const node=$('#toast');node.textContent=message;node.style.display='block';toastTimer=setTimeout(()=>node.style.display='none',4500);}
 function pending(){return state.complaints.filter(c=>c.status==='Awaiting verification');}
@@ -27,9 +31,15 @@ function myPending(){
 }
 function rank(){return [...state.wards].sort((a,b)=>b.score-a.score||a.id-b.id);}
 function delta(w){const old=state.snapshots.at(-8)?.scores.find(x=>x.ward===w.id)?.score??w.score;return w.score-old;}
-function navButton(v,mobile=false){return `<button data-view="${v[0]}" class="${view===v[0]?'active':''}" ${view===v[0]?'aria-current="page"':''} title="${v[2]}">${icon(v[1])}<span>${mobile?v[0]==='leaderboard'?'Wards':v[0]==='complaints'?'Reports':v[2]:v[2]}</span>${!mobile&&v[0]==='verify'?`<span class="badge">${myPending().length}</span>`:''}</button>`;}
+function navButton(v,mobile=false){const officer=state.actor?.role==='admin'||state.actor?.role==='staff',label=v[0]==='complaints'&&officer?'My ward complaints':v[2];return `<button data-view="${v[0]}" class="${view===v[0]?'active':''}" ${view===v[0]?'aria-current="page"':''} title="${label}">${icon(v[1])}<span>${mobile?v[0]==='leaderboard'?'Wards':v[0]==='complaints'?'Reports':label:label}</span>${!mobile&&v[0]==='verify'?`<span class="badge">${myPending().length}</span>`:''}</button>`;}
 
 function shell(){
+  if(view==='welcome')return welcomeShell();
+  if(view==='map'||view==='leaderboard'){
+    $('#app').innerHTML=`<main class="focused-content" id="content">${content()}</main>`;
+    bindContent();
+    return;
+  }
   const actor=state.actor;
   $('#app').innerHTML=`
     <aside class="sidebar">
@@ -37,16 +47,14 @@ function shell(){
       <div class="tagline">Better cities. Together.</div>
       <div class="navlabel">YOUR CITY AT A GLANCE</div>
       <nav class="nav" aria-label="Main navigation">${views.map(v=>navButton(v)).join('')}</nav>
-      <div class="navlabel" style="margin-top:25px">THE BIGGER PICTURE</div>
       <nav class="nav" aria-label="More">
-        <button data-view="about" class="${view==='about'?'active':''}" title="How it works">${icon('info')}<span>How it works</span></button>
         <button data-view="staff" class="${view==='staff'?'active':''}" title="Ward officer demo">${icon('users')}<span>Ward officer workspace</span></button>
       </nav>
       <div class="sidebar-bottom">
         <div class="city-card">
           ${icon('park')}<strong>A small act. A better city.</strong>
           <p>Spotted something that needs fixing? Your neighborhood is counting on you.</p>
-          <button class="tiny-link" data-action="report">Report an issue &nbsp; ↗</button>
+          ${view==='overview'?'<button class="tiny-link" data-action="report">Report an issue &nbsp; ↗</button>':''}
         </div>
         <div class="side-footer"><span class="dot"></span> Made for the people.</div>
       </div>
@@ -55,7 +63,7 @@ function shell(){
       <header class="topbar">
         <div class="location">
           <img class="mobile-brand" src="/favicon.svg" alt="CivicTrack">
-          ${icon('pin')}<strong>Navanagar</strong><span class="separator"></span>
+          ${icon('pin')}<strong>Mangaluru</strong><span class="separator"></span>
           <span style="color:#8c9782">Your city, in the open</span>
           <span class="demo-pill">${state.supabase?'SUPABASE POSTGRESQL':'DEMO MODE'}</span>
         </div>
@@ -74,23 +82,67 @@ function shell(){
   bindShell();
 }
 
-function head(title,subtitle,eyebrow='THE CIVICTRACK DASHBOARD'){return `<div class="page-head"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="sub">${subtitle}</p></div><button class="btn primary" data-action="report">${icon('plus')} Report an issue</button></div>`;}
-function footer(){return `<footer class="footer"><span>${icon('shield')} Citizen-verified fixes. Transparent by design.</span><span>Fictional city · Supabase PostgreSQL · Scores updated ${fullDate(state.lastScoreAt)} IST</span></footer>`;}
+function welcomeBoundaryArt(){
+  if(!wardGeoJSON)return '';
+  const features=state.wards.map(w=>wardGeoJSON.features.find(f=>Number(f.properties.wardcode)===Number(w.ward_no))).filter(Boolean);
+  const rings=features.flatMap(f=>wardRings(f.geometry));
+  const points=rings.flat();
+  if(!points.length)return '';
+  const rad=Math.PI/180,project=([lon,lat])=>[lon*rad,Math.log(Math.tan(Math.PI/4+lat*rad/2))];
+  const projected=points.map(project),minX=Math.min(...projected.map(p=>p[0])),maxX=Math.max(...projected.map(p=>p[0])),minY=Math.min(...projected.map(p=>p[1])),maxY=Math.max(...projected.map(p=>p[1]));
+  const scale=Math.min(510/(maxX-minX),430/(maxY-minY)),offsetX=(600-(maxX-minX)*scale)/2,offsetY=(500-(maxY-minY)*scale)/2;
+  const xy=point=>{const [x,y]=project(point);return [offsetX+(x-minX)*scale,500-offsetY-(y-minY)*scale];};
+  const paths=rings.map(ring=>ring.map((point,i)=>{const [x,y]=xy(point);return `${i?'L':'M'}${x.toFixed(2)} ${y.toFixed(2)}`;}).join(' ')+' Z').join(' ');
+  return `<svg class="welcome-map-art" viewBox="0 0 600 500" aria-hidden="true"><path class="welcome-map-shape" d="${paths}" fill-rule="evenodd"/></svg>`;
+}
+
+function welcomeShell(){
+  const actor=state.actor;
+  $('#app').innerHTML=`<div class="welcome-screen">
+    <header class="welcome-header"><div class="welcome-location">${icon('pin')} Mangaluru, Karnataka</div><button class="welcome-signin" id="welcome-signin">${actor?esc(actor.name):'Sign in'} <span>↗</span></button></header>
+    <main class="welcome-main">${welcomeBoundaryArt()}<div class="welcome-copy">
+      <p class="welcome-eyebrow"><span></span> CIVIC COMPLAINTS · PUBLIC ACCOUNTABILITY</p>
+      <h1>CivicTrack<span>.</span></h1>
+      <p class="welcome-tagline">Your city. Your voice. Real fixes.</p>
+      <p class="welcome-description">Explore local issues, follow repairs from report to resolution, and see how Mangaluru’s wards are doing.</p>
+      <div class="welcome-actions"><button class="btn primary welcome-primary" id="welcome-explore">Explore Mangaluru ${icon('arrow')}</button><button class="btn welcome-secondary" id="welcome-leaderboard">View ward leaderboard ${icon('trophy')}</button></div>
+      <p class="welcome-public">${icon('shield')} The map, reports and ward scores are open to everyone.</p>
+    </div></main>
+  </div>`;
+  $('#welcome-signin').onclick=()=>authModal();
+  $('#welcome-explore').onclick=()=>navigate('map');
+  $('#welcome-leaderboard').onclick=()=>navigate('leaderboard');
+}
+
+function head(title,subtitle,eyebrow='THE CIVICTRACK DASHBOARD',showReport=false,showWelcomeBack=false){return `<div class="page-head"><div>${showWelcomeBack?'<button class="btn welcome-back" data-action="welcome" aria-label="Back to welcome"><span aria-hidden="true">←</span> Welcome</button>':''}<p class="eyebrow">${eyebrow}</p><h1>${title}</h1><p class="sub">${subtitle}</p></div>${showReport?`<button class="btn primary" data-action="report">${icon('plus')} Report an issue</button>`:''}</div>`;}
+function footer(){return `<footer class="footer"><span>${icon('shield')} Citizen-verified fixes. Transparent by design.</span><span>Mangaluru · Supabase PostgreSQL · Scores updated ${fullDate(state.lastScoreAt)} IST</span></footer>`;}
 function stats(){
-  const all=state.complaints,total=all.length,closed=all.filter(c=>c.status==='Closed').length,avg=state.wards.length?Math.round(state.wards.reduce((n,w)=>n+w.score,0)/state.wards.length):0;
-  return `<section class="stats" aria-label="City statistics"><div class="stat"><div class="stat-top">Issues reported ${icon('file')}</div><div class="stat-number">${total.toLocaleString()}</div><div class="stat-foot"><b>Across ${state.wards.length} wards</b><span>every report counts</span></div></div><div class="stat"><div class="stat-top">Citizen-verified fixes ${icon('shield')}</div><div class="stat-number">${closed}</div><div class="stat-foot"><b>${total>0?Math.round(closed/total*100):0}% verified closed</b></div></div><div class="stat"><div class="stat-top">Awaiting your verification ${icon('clock')}</div><div class="stat-number">${myPending().length}</div><div class="stat-foot"><b>Be the final check</b><span>make fixes count</span></div></div><div class="stat highlight"><div class="stat-top">City accountability score ${icon('chart')}</div><div class="stat-number">${avg}<small> / 100</small></div><div class="stat-foot"><b>Accountability, measured</b><span>scheduled snapshot</span></div></div></section>`;
+  const all=state.complaints,total=all.length,closed=all.filter(c=>c.status==='Closed').length,avg=state.wards.length?Math.round(state.wards.reduce((n,w)=>n+w.score,0)/state.wards.length):0,officer=state.actor?.role==='admin'||state.actor?.role==='staff';
+  return `<section class="stats" aria-label="City statistics"><div class="stat"><div class="stat-top">Issues reported ${icon('file')}</div><div class="stat-number">${total.toLocaleString()}</div><div class="stat-foot"><b>${officer?'In your ward':`Across ${state.wards.length} wards`}</b><span>submitted reports only</span></div></div><div class="stat"><div class="stat-top">Citizen-verified fixes ${icon('shield')}</div><div class="stat-number">${closed}</div><div class="stat-foot"><b>${total>0?Math.round(closed/total*100):0}% verified closed</b></div></div><div class="stat"><div class="stat-top">Awaiting your verification ${icon('clock')}</div><div class="stat-number">${myPending().length}</div><div class="stat-foot"><b>Be the final check</b><span>only reporters can verify</span></div></div><div class="stat highlight"><div class="stat-top">City accountability score ${icon('chart')}</div><div class="stat-number">${avg}<small> / 100</small></div><div class="stat-foot"><b>All five wards</b><span>public citywide comparison</span></div></div></section>`;
 }
 
-const polygons=['145,39 274,42 281,124 239,153 145,133 110,96','278,42 385,37 416,100 389,155 282,123','390,37 483,56 524,128 486,172 391,155 418,99','110,100 145,136 239,156 238,233 158,254 82,205 76,153','242,157 282,128 388,159 386,230 320,254 242,230'];
-const centers=[[195,96],[337,99],[457,113],[161,194],[314,195]];
-
+function wardRings(geometry){return geometry.type==='Polygon'?geometry.coordinates:geometry.coordinates.flat();}
 function cityMap(){
-  return `<div class="map-wrap"><svg class="city-map" viewBox="0 0 600 370" role="img" aria-label="Interactive map of fictional Navanagar wards. Select a ward to view its score."><defs><pattern id="blocks" width="30" height="24" patternUnits="userSpaceOnUse"><rect x="4" y="4" width="18" height="13" rx="2" fill="#dfe7d7" opacity=".4"/></pattern></defs><rect width="600" height="370" fill="url(#blocks)"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river"/><path d="M31 0Q94 78 49 152T48 310Q50 341 90 370" class="river-inner"/><g transform="translate(${300*(1-mapZoom)} ${185*(1-mapZoom)}) scale(${mapZoom})">${state.wards.slice(0,5).map((w,i)=>`<polygon class="ward ${selectedWard===w.id?'selected':''}" fill="${w.score>=75?'#639983':w.score>=60?'#8eaf91':w.score>=50?'#b2bf98':'#d0ba90'}" points="${polygons[i]}" tabindex="0" role="button" aria-label="${esc(w.name)}, score ${w.score} out of 100" data-ward="${w.id}"/>`).join('')}<path class="road" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314 M149 256 264 210 415 111"/><path class="road-line" d="M96 187 240 173 372 184 502 201 M239 47 252 125 264 210 289 314"/>${state.wards.slice(0,5).map((w,i)=>`<text class="map-label" x="${centers[i][0]}" y="${centers[i][1]-5}" text-anchor="middle">${esc(w.name)}</text><text class="map-number" x="${centers[i][0]}" y="${centers[i][1]+16}" text-anchor="middle">${w.score}</text>`).join('')}<circle cx="270" cy="147" r="9" fill="#fff9"/><circle cx="270" cy="147" r="4" fill="#255f48"/><circle cx="365" cy="252" r="7" fill="#fff9"/><circle cx="365" cy="252" r="3" fill="#255f48"/></g><text x="565" y="30" text-anchor="middle" class="map-small">N</text><path d="m565 40-4 10 4-3 4 3z" fill="#92a38b"/><text x="560" y="330" text-anchor="middle" class="map-small" transform="rotate(-90 560 330)">NAVANAGAR</text></svg><div class="map-caption">${icon('pin')} Interactive 5-Ward Map · Select a ward to explore</div><div class="map-controls"><button data-action="zoom-in" aria-label="Zoom in">+</button><button data-action="zoom-out" aria-label="Zoom out">−</button></div></div>`;
+  if(!wardGeoJSON)return `<div class="map-wrap"><p class="notice">The Mangaluru ward boundary file could not be loaded.</p></div>`;
+  const points=wardGeoJSON.features.flatMap(f=>wardRings(f.geometry).flat());
+  const rad=Math.PI/180,mercator=([lon,lat])=>[lon*rad,Math.log(Math.tan(Math.PI/4+lat*rad/2))];
+  const projected=points.map(mercator),minX=Math.min(...projected.map(p=>p[0])),maxX=Math.max(...projected.map(p=>p[0])),minY=Math.min(...projected.map(p=>p[1])),maxY=Math.max(...projected.map(p=>p[1]));
+  const scale=Math.min(520/(maxX-minX),320/(maxY-minY)),offsetX=(600-(maxX-minX)*scale)/2,offsetY=(370-(maxY-minY)*scale)/2;
+  const xy=point=>{const [x,y]=mercator(point);return [offsetX+(x-minX)*scale,370-offsetY-(y-minY)*scale];};
+  const paths=state.wards.map(w=>{
+    const f=wardGeoJSON.features.find(x=>Number(x.properties.wardcode)===Number(w.ward_no));
+    if(!f)return '';
+    const d=wardRings(f.geometry).map(ring=>ring.map((p,i)=>{const [x,y]=xy(p);return `${i?'L':'M'}${x.toFixed(2)} ${y.toFixed(2)}`;}).join(' ')+' Z').join(' ');
+    const xs=wardRings(f.geometry)[0].map(p=>xy(p)[0]),ys=wardRings(f.geometry)[0].map(p=>xy(p)[1]);
+    const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+    return `<path class="ward ${selectedWard===w.id?'selected':''}" fill="${w.score>=75?'#639983':w.score>=60?'#8eaf91':w.score>=50?'#b2bf98':'#d0ba90'}" d="${d}" tabindex="0" role="button" aria-label="${esc(wardTitle(w))}, score ${w.score} out of 100" data-ward="${w.id}"/><text class="map-number" x="${cx}" y="${cy}" text-anchor="middle" pointer-events="none">${w.ward_no}</text>`;
+  }).join('');
+  return `<div class="map-wrap"><svg class="city-map" viewBox="0 0 600 370" role="img" aria-label="Map of the five selected Mangaluru wards using supplied ward boundaries."><rect width="600" height="370" fill="#f5f6ee"/><g transform="translate(${300*(1-mapZoom)} ${185*(1-mapZoom)}) scale(${mapZoom})">${paths}</g><text x="570" y="30" text-anchor="middle" class="map-small">N ↑</text></svg><div class="map-caption">${icon('pin')} Supplied Mangaluru boundaries · Select a ward to explore</div><div class="map-controls"><button data-action="zoom-in" aria-label="Zoom in">+</button><button data-action="zoom-out" aria-label="Zoom out">−</button></div></div>`;
 }
 
-function mapPanel(){return `<section class="panel"><div class="panel-head"><div><h2>Your city, ward by ward</h2><p>A clearer picture of how your neighborhood is doing.</p></div><select class="small-select" id="map-ward" aria-label="Select ward"><option value="">All wards</option>${state.wards.map(w=>`<option value="${w.id}" ${selectedWard===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>${cityMap()}${selectedWard?(()=>{const w=state.wards.find(w=>w.id===selectedWard);return `<div class="selected-ward"><div><strong>${w.name}</strong> · ${w.score}/100 · ${w.closed} verified fixes</div><button class="tiny-link" data-action="ward-detail" data-id="${w.id}">Explore ward ↗</button></div>`;})():''}<div class="map-footer"><div class="legend">Accountability score <span class="legend-bar"></span> 0 — 100</div><div class="live-dot"><span class="dot"></span> Updated nightly</div></div></section>`;}
-function wardRow(w,i){const d=delta(w);return `<button class="ward-row" data-action="ward-detail" data-id="${w.id}"><span class="rank">${String(i+1).padStart(2,'0')}</span><span class="ward-icon">${w.short}</span><span class="ward-name">${w.name}<small>${w.closed} citizen-verified fixes</small></span><span class="score">${w.score}<small> /100</small></span><span class="trend">${d>=0?'↗':'↘'} ${Math.abs(d)}</span></button>`;}
-function topWards(){return `<section class="panel"><div class="panel-head"><div><h2>Wards leading the way</h2><p>Real fixes. Measurable progress.</p></div>${icon('trophy')}</div><div class="ward-list">${rank().slice(0,5).map(wardRow).join('')}</div><div class="panel-bottom"><button data-view="leaderboard">Explore the full leaderboard ${icon('arrow')}</button></div></section>`;}
+function mapPanel(){return `<section class="panel"><div class="panel-head"><div><h2>Mangaluru wards, ward by ward</h2><p>Official outlines from the supplied ward boundary file.</p></div><select class="small-select" id="map-ward" aria-label="Select ward"><option value="">All wards</option>${state.wards.map(w=>`<option value="${w.id}" ${selectedWard===w.id?'selected':''}>${esc(wardTitle(w))}</option>`).join('')}</select></div>${cityMap()}<div class="map-ward-key">${state.wards.map(w=>`<button class="map-ward-key-row ${selectedWard===w.id?'selected':''}" data-ward="${w.id}"><span class="ward-icon">${w.ward_no}</span><span>${esc(w.name)}</span><strong>${w.score}/100</strong></button>`).join('')}</div>${selectedWard?(()=>{const w=state.wards.find(w=>w.id===selectedWard);return `<div class="selected-ward"><div><strong>${esc(wardTitle(w))}</strong> · ${w.score}/100 · ${w.closed} verified fixes</div><button class="tiny-link" data-action="ward-detail" data-id="${w.id}">Explore ward ↗</button></div>`;})():''}<div class="map-footer"><div class="legend">Accountability score <span class="legend-bar"></span> 0 — 100</div><div class="live-dot"><span class="dot"></span> Updated nightly</div></div></section>`;}
+function wardRow(w,i){const d=delta(w);return `<button class="ward-row" data-action="ward-detail" data-id="${w.id}"><span class="rank">${String(i+1).padStart(2,'0')}</span><span class="ward-icon">${w.ward_no}</span><span class="ward-name">${wardTitle(w)}<small>${w.closed} citizen-verified fixes</small></span><span class="score">${w.score}<small> /100</small></span><span class="trend">${d>=0?'↗':'↘'} ${Math.abs(d)}</span></button>`;}
+function topWards(){return `<section class="panel"><div class="panel-head"><div><h2>Wards leading the way</h2><p>Scores use submitted reports only.</p></div>${icon('trophy')}</div><div class="ward-list">${rank().slice(0,5).map(wardRow).join('')}</div><div class="panel-bottom"><button data-view="leaderboard">Explore the full leaderboard ${icon('arrow')}</button></div></section>`;}
 
 function filtered(){
   return state.complaints.filter(c=>(statusFilter==='All issues'||c.status===statusFilter)&&(!categoryFilter||c.category===categoryFilter)&&(!wardFilter||c.ward===+wardFilter)&&(!query||[c.title,c.id,c.description,state.wards.find(w=>w.id===c.ward)?.name].join(' ').toLowerCase().includes(query.toLowerCase()))).sort((a,b)=>+new Date(b.createdAt)-+new Date(a.createdAt));
@@ -98,12 +150,12 @@ function filtered(){
 
 function table(list,limit=6){
   const rows=list.slice((page-1)*limit,page*limit);
-  return `<div class="table-scroll"><table><thead><tr><th>ISSUE</th><th>WARD</th><th>STATUS</th><th>REPORTED</th><th aria-label="Open"></th></tr></thead><tbody>${rows.length?rows.map(c=>`<tr><td class="issue"><button data-action="detail" data-id="${c.id}"><span class="issue-icon">${icon(categoryIcon(c.category))}</span><span>${esc(c.title)}<small>${c.id} &nbsp;·&nbsp; ${esc(c.category)}</small></span></button></td><td>${state.wards.find(w=>w.id===c.ward)?.name||'Ward '+c.ward}</td><td>${chip(c.status)}</td><td>${fmt(c.createdAt)}</td><td><button class="arrow-button" data-action="detail" data-id="${c.id}" aria-label="View ${esc(c.title)}">${icon('chevron')}</button></td></tr>`).join(''):`<tr><td colspan="5" class="empty">No issues match these filters.</td></tr>`}</tbody></table></div>${list.length>limit?`<div class="pagination"><span>${(page-1)*limit+1}–${Math.min(page*limit,list.length)} of ${list.length} issues</span><div><button data-action="prev" ${page===1?'disabled':''}>Previous</button><button data-action="next" ${page*limit>=list.length?'disabled':''}>Next</button></div></div>`:''}`;
+  return `<div class="table-scroll"><table><thead><tr><th>ISSUE</th><th>WARD</th><th>STATUS</th><th>REPORTED</th><th aria-label="Open"></th></tr></thead><tbody>${rows.length?rows.map(c=>`<tr><td class="issue"><button data-action="detail" data-id="${c.id}"><span class="issue-icon">${icon(categoryIcon(c.category))}</span><span>${esc(c.title)}<small>${c.id} &nbsp;·&nbsp; ${esc(c.category)}</small></span></button></td><td>${esc(wardTitle(state.wards.find(w=>w.id===c.ward)||{id:c.ward}))}</td><td>${chip(c.status)}</td><td>${fmt(c.createdAt)}</td><td><button class="arrow-button" data-action="detail" data-id="${c.id}" aria-label="View ${esc(c.title)}">${icon('chevron')}</button></td></tr>`).join(''):`<tr><td colspan="5" class="empty">No issues match these filters.</td></tr>`}</tbody></table></div>${list.length>limit?`<div class="pagination"><span>${(page-1)*limit+1}–${Math.min(page*limit,list.length)} of ${list.length} issues</span><div><button data-action="prev" ${page===1?'disabled':''}>Previous</button><button data-action="next" ${page*limit>=list.length?'disabled':''}>Next</button></div></div>`:''}`;
 }
 
 function issueTabs(){return `<div class="tabbar" role="tablist" aria-label="Complaint status">${['All issues','Reported','In progress','Awaiting verification','Closed'].map(s=>`<button role="tab" aria-selected="${statusFilter===s}" class="${statusFilter===s?'active':''}" data-filter="${s}">${s}<span class="count">${s==='All issues'?state.complaints.length:state.complaints.filter(c=>c.status===s).length}</span></button>`).join('')}</div>`;}
 function recent(){return `<section class="panel"><div class="panel-head"><div class="section-head"><div><h2>The latest in your neighborhood</h2><p>Every issue has a story. Follow it through to a real fix.</p></div></div><button class="tiny-link" data-view="complaints">View all issues ↗</button></div>${issueTabs()}${table(filtered(),5)}</section>`;}
-function filters(){return `<div class="filter-row"><input id="issue-query" aria-label="Search issues" placeholder="Search by issue, ID or ward…" value="${esc(query)}"><select id="ward-filter" class="small-select" aria-label="Filter by ward"><option value="">All wards</option>${state.wards.map(w=>`<option value="${w.id}" ${+wardFilter===w.id?'selected':''}>${w.name}</option>`).join('')}</select><select id="category-filter" class="small-select" aria-label="Filter by category"><option value="">All categories</option>${state.categories.map(c=>`<option ${c===categoryFilter?'selected':''}>${c}</option>`).join('')}</select><button class="btn" data-action="clear">Reset</button></div>`;}
+function filters(){const officer=state.actor?.role==='admin'||state.actor?.role==='staff',available=officer?state.wards.filter(w=>String(w.id)===String(state.actor.ward_id)):state.wards;return `<div class="filter-row"><input id="issue-query" aria-label="Search issues" placeholder="Search by issue, ID or ward…" value="${esc(query)}">${officer?'':`<select id="ward-filter" class="small-select" aria-label="Filter by ward"><option value="">All wards</option>${available.map(w=>`<option value="${w.id}" ${+wardFilter===w.id?'selected':''}>${esc(wardTitle(w))}</option>`).join('')}</select>`}<select id="category-filter" class="small-select" aria-label="Filter by category"><option value="">All categories</option>${state.categories.map(c=>`<option ${c===categoryFilter?'selected':''}>${c}</option>`).join('')}</select><button class="btn" data-action="clear">Reset</button></div>`;}
 
 function spark(w){
   const list=state.snapshots.slice(-14).map(s=>s.scores.find(x=>x.ward===w.id)?.score??0);
@@ -111,7 +163,7 @@ function spark(w){
 }
 
 function leaderboard(){
-  return `${head('Good work deserves to be seen.','Compare wards. Follow the progress. Hold your city to a higher standard.','PUBLIC ACCOUNTABILITY')}<div class="notice">Scoring formula: <code>(0.55 × resolution_rate + 0.30 × speed_factor - 0.15 × dispute_penalty) × 100</code>. Verified closures, speedy fixes, and citizen confirmations lift each ward. <button class="tiny-link" data-view="about">See formula details ↗</button></div><section class="panel"><div class="panel-head"><div><h2>Ward accountability leaderboard</h2><p>${state.wards.length} wards · Latest nightly scores · Select any ward for its trend</p></div><span class="pill">${fmt(state.lastScoreAt)}</span></div><div class="table-scroll"><table class="full-table"><thead><tr><th>RANK / WARD</th><th>ACCOUNTABILITY SCORE</th><th>VERIFIED FIXES</th><th>AVG. FIX TIME</th><th>7-DAY CHANGE</th><th>TREND</th></tr></thead><tbody>${rank().map((w,i)=>`<tr><td><button class="tiny-link" data-action="ward-detail" data-id="${w.id}"><span style="color:#9aa38e;margin-right:18px">${String(i+1).padStart(2,'0')}</span>${w.name}</button></td><td><span class="bar-bg"><span style="width:${w.score}%"></span></span><strong>${w.score}</strong><span style="color:#a0aa95"> /100</span></td><td>${w.closed} / ${w.total}</td><td>${w.avgDays===null?'—':w.avgDays+' days'}</td><td class="trend">${delta(w)>=0?'↗ +':'↘ '}${delta(w)}</td><td>${spark(w)}</td></tr>`).join('')}</tbody></table></div></section>${footer()}`;
+  return `${head('Good work deserves to be seen.','Compare wards. Follow the progress. Hold your city to a higher standard.','PUBLIC ACCOUNTABILITY',false,true)}<div class="notice">Scores reflect submitted complaints and citizen verification. Simulated sample records are excluded.</div><section class="panel"><div class="panel-head"><div><h2>Ward accountability leaderboard</h2><p>${state.wards.length} selected Mangaluru wards · Current scores from submitted reports · Nightly trend history</p></div><span class="pill">${fmt(state.lastScoreAt)}</span></div><div class="table-scroll"><table class="full-table"><thead><tr><th>RANK / WARD</th><th>ACCOUNTABILITY SCORE</th><th>VERIFIED FIXES</th><th>AVG. FIX TIME</th><th>7-DAY CHANGE</th><th>TREND</th></tr></thead><tbody>${rank().map((w,i)=>`<tr><td><button class="tiny-link" data-action="ward-detail" data-id="${w.id}"><span style="color:#9aa38e;margin-right:18px">${String(i+1).padStart(2,'0')}</span>${esc(wardTitle(w))}</button></td><td><span class="bar-bg"><span style="width:${w.score}%"></span></span><strong>${w.score}</strong><span style="color:#a0aa95"> /100</span></td><td>${w.closed} / ${w.total}</td><td>${w.avgDays===null?'—':w.avgDays+' days'}</td><td class="trend">${delta(w)>=0?'↗ +':'↘ '}${delta(w)}</td><td>${spark(w)}</td></tr>`).join('')}</tbody></table></div></section>`;
 }
 
 function illustration(c){return c.photo?`<img class="photo" src="${c.photo}" alt="Reported issue photo">`:`<div class="illustration">${icon(categoryIcon(c.category))}<span style="position:absolute;bottom:8px;left:10px;font-size:8px;letter-spacing:1px">SIMULATED ISSUE · NO REAL PHOTO</span></div>`;}
@@ -134,21 +186,19 @@ function staffPage(){
   if(!isOfficer){
     return `${head('The ward officer’s workspace.','Move reports forward and submit completed repairs for citizen review.','MUNICIPAL WORKSPACE')}<section class="panel info-panel"><h2>Municipal Officer Access</h2><p>This workspace is restricted to ward administrators. Sign in with a ward officer account to update complaint repair statuses and trigger score recalculation.</p><button class="btn primary" data-action="identity">Sign in as a Ward Officer</button></section>${footer()}`;
   }
-  return `${head('Let’s get your city moving.','Review incoming issues and submit repairs. Citizens make the final call.','WARD OFFICER WORKSPACE')}<div class="notice">Logged in as <strong>${esc(state.actor.name)}</strong> (${esc(state.actor.email)}). As a ward administrator, you can progress issues and trigger score recalculations.</div><div class="filter-row"><button class="btn" data-action="refresh">${icon('refresh')} Refresh queue</button><button class="btn soft" data-action="recalculate">${icon('chart')} Recalculate ward scores</button><span class="refresh-time">Last calculated: ${fullDate(state.lastScoreAt)} IST</span></div>${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;
-}
-
-function about(){
-  return `${head('Accountability starts in the open.','A familiar reporting flow. A stronger finish. A city that keeps getting better.','HOW CIVICTRACK WORKS')}<div class="info-grid"><section class="panel info-panel"><h2>From a report to a real fix</h2><ol><li>A citizen submits a photo, category, description and GPS location. The location determines the ward.</li><li>The ward officer moves the issue from Reported to In progress.</li><li>Staff upload repair evidence and request verification.</li><li>The citizen who reported the issue confirms the fix. Only then does the complaint close.</li><li>If the citizen rejects the fix ("Not fixed"), it returns to In progress for a new repair round.</li></ol></section><section class="panel info-panel"><h2>A score you can understand</h2><p><code>score = (0.55 × resolution_rate + 0.30 × speed_factor - 0.15 × dispute_penalty) × 100</code></p><p><strong>0.55 × resolution_rate:</strong> Proportion of closed complaints to total complaints.<br><strong>0.30 × speed_factor:</strong> Rewards speedy closures within 7 days and low average resolution days.<br><strong>0.15 × dispute_penalty:</strong> Deducts for citizen disputes and incomplete fixes.</p><p>Scores update via nightly scheduler or admin on-demand trigger.</p></section><section class="panel info-panel"><h2>Every status change leaves a trace</h2><p>Every report, status change and citizen verification is saved to <code>complaint_status_log</code> in Supabase PostgreSQL with a SHA-256 cryptographic hash chain (previous_hash and entry_hash). Database triggers strictly prevent modifications or deletions.</p><button class="btn soft" data-action="audit">${icon('shield')} Check the status log</button></section><section class="panel info-panel"><h2>Secure Authentication</h2><p>Built with email, password (hashed with bcrypt), and JWT session management. Public registration creates verified citizen accounts, while ward admins are provisioned by municipality administrators.</p><button class="btn" data-action="identity">Account options</button></section></div>${footer()}`;
+  const assignedWard = state.wards.find(w=>String(w.id)===String(state.actor.ward_id));
+  const assignedIssues = filtered().filter(c=>String(c.ward)===String(state.actor.ward_id));
+  return `${head('Let’s get your city moving.','Review incoming issues and submit repairs. Citizens make the final call.','WARD OFFICER WORKSPACE')}<div class="notice">Logged in as <strong>${esc(state.actor.name)}</strong> (${esc(state.actor.email)}). Assigned ward: <strong>${esc(assignedWard?.name||'Not assigned')}</strong>. You can update issues in your assigned ward.</div><div class="filter-row"><button class="btn" data-action="refresh">${icon('refresh')} Refresh queue</button><button class="btn soft" data-action="recalculate">${icon('chart')} Recalculate ward scores</button><span class="refresh-time">Last calculated: ${fullDate(state.lastScoreAt)} IST</span></div>${filters()}<section class="panel">${issueTabs()}${table(assignedIssues,10)}</section>${footer()}`;
 }
 
 function content(){
-  if(view==='overview')return `${head('A better city starts with us.','Report an issue. Verify a fix. See the difference your ward is making.')} ${stats()}<div class="dashboard-grid">${mapPanel()}${topWards()}</div>${recent()}${footer()}`;
-  if(view==='map')return `${head('Every ward has a story.','Explore the city’s accountability scores, one neighborhood at a time.','THE PUBLIC CITY MAP')}<div class="dashboard-grid map-page-grid">${mapPanel()}<section class="panel"><div class="panel-head"><div><h2>Your city’s ${state.wards.length} wards</h2><p>Select a ward to explore its progress.</p></div></div><div class="ward-list">${rank().map(wardRow).join('')}</div></section></div>${footer()}`;
+  if(view==='overview')return `${head('A better city starts with us.','Report an issue. Verify a fix. See the difference your ward is making.','THE CIVICTRACK DASHBOARD',true)} ${stats()}<div class="dashboard-grid">${mapPanel()}${topWards()}</div>${recent()}${footer()}`;
+  if(view==='map')return `${head('Every ward has a story.','Explore Mangaluru’s five selected ward boundaries and accountability scores.','THE PUBLIC CITY MAP',false,true)}<div class="map-page-grid">${mapPanel()}</div>`;
   if(view==='leaderboard')return leaderboard();
-  if(view==='complaints')return `${head('Every report is a step forward.','Track the issues that matter, from the first photo to a citizen-verified fix.','THE PUBLIC COMPLAINT REGISTER')}${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;
+  if(view==='complaints'){const officer=state.actor?.role==='admin'||state.actor?.role==='staff';return `${head(officer?'Your ward’s complaints':'All complaints',officer?'Reports assigned to your ward.':'Browse reports from all five Mangaluru wards.','THE PUBLIC COMPLAINT REGISTER')}${filters()}<section class="panel">${issueTabs()}${table(filtered(),10)}</section>${footer()}`;}
   if(view==='verify')return verifyPage();
   if(view==='staff')return staffPage();
-  return about();
+  return `${head('Page not found','Choose a page from the navigation.')}`;
 }
 
 function renderContent(){
@@ -191,6 +241,7 @@ function bindContent(){
 async function perform(action,id){
   try{
     if(action==='report')return reportModal();
+    if(action==='welcome'){navigate('welcome');return;}
     if(action==='identity')return authModal();
     if(action==='detail')return detailModal(id);
     if(action==='ward-detail')return wardModal(+id);
@@ -279,8 +330,8 @@ function authModal(initialView = 'choose'){
   function renderRoleChoice(){
     modal('Welcome to CivicTrack', 'Please select how you want to sign in.', `
       <div style="display:flex; flex-direction:column; gap:12px; margin-top:10px;">
-        <button class="btn primary" id="auth-choose-citizen" style="padding:15px; font-size:14px; justify-content:center;">Citizen</button>
-        <button class="btn" id="auth-choose-admin" style="padding:15px; font-size:14px; justify-content:center;">Admin</button>
+        <button class="btn primary auth-role-choice" id="auth-choose-citizen" style="padding:15px; font-size:14px; justify-content:center;">Citizen</button>
+        <button class="btn auth-role-choice" id="auth-choose-admin" style="padding:15px; font-size:14px; justify-content:center;">Ward Authority</button>
       </div>
     `);
     $('#auth-choose-citizen').onclick = () => renderCitizenPath('login');
@@ -338,6 +389,7 @@ function authModal(initialView = 'choose'){
             }
             await load();
             closeModal();
+            if(view==='welcome')view='overview';
             shell();
             toast(`Welcome back, ${state.actor?.name || 'Citizen'}!`);
           } catch(err) {
@@ -379,6 +431,7 @@ function authModal(initialView = 'choose'){
             });
             await load();
             closeModal();
+            if(view==='welcome')view='overview';
             shell();
             toast(`Account created! Welcome to CivicTrack, ${state.actor?.name}.`);
           } catch(err) {
@@ -447,28 +500,29 @@ function authModal(initialView = 'choose'){
   else renderRoleChoice();
 }
 
-function gpsFields(ward=1){
-  const w=state.wards.find(w=>w.id===ward)||state.wards[0]||{lat:12.96,lng:77.57};
-  return `<div class="field"><label for="demo-ward">Demo location</label><select id="demo-ward"><option value="">Choose a fictional ward…</option>${state.wards.map(x=>`<option value="${x.id}" ${x.id===ward?'selected':''}>${x.name} · ward center</option>`).join('')}</select><small>Uses simulated GPS in fictional Navanagar. Real GPS may be outside the demo city.</small></div><div class="two-col"><div class="field"><label for="latitude">Latitude</label><input id="latitude" type="number" step="any" required min="-90" max="90" value="${w.lat}"></div><div class="field"><label for="longitude">Longitude</label><input id="longitude" type="number" step="any" required min="-180" max="180" value="${w.lng}"></div></div><button class="btn" type="button" id="use-gps">${icon('locate')} Use my GPS location</button><p class="sub" id="location-note" style="margin-top:8px">Location: simulated ward center.</p>`;
-}
-
-function bindGPS(){
-  const d=$('#demo-ward');
-  if(d)d.onchange=()=>{
-    const w=state.wards.find(w=>w.id===+d.value);
-    if(w){$('#latitude').value=w.lat;$('#longitude').value=w.lng;$('#location-note').textContent='Location: simulated ward center.';}
-  };
-  const btn=$('#use-gps');
-  if(btn)btn.onclick=()=>{
-    if(!navigator.geolocation)return errorBox('Your browser does not support GPS. Choose a demo location.');
-    btn.disabled=true;
-    $('#location-note').textContent='Getting your GPS location…';
-    navigator.geolocation.getCurrentPosition(p=>{$('#latitude').value=p.coords.latitude;$('#longitude').value=p.coords.longitude;d.value='';$('#location-note').textContent=`Real GPS acquired (±${Math.round(p.coords.accuracy)} m).`;btn.disabled=false;},()=>{errorBox('GPS was unavailable or denied. Choose a demo ward location to continue.');$('#location-note').textContent='GPS unavailable. Demo locations are available.';btn.disabled=false;},{enableHighAccuracy:true,timeout:10000});
-  };
-}
-
 function photoField(){
-  return `<div class="field"><label for="photo">Photo evidence <span style="color:#97a289">· required</span></label><div class="photo-upload">${icon('camera')}<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small>JPG, PNG or WebP. Saved securely to Supabase Storage.</small><img id="photo-preview" class="photo-preview" alt="Photo preview" hidden></div></div>`;
+  return `<div class="field"><label for="photo">Photo evidence <span style="color:#97a289">· required</span></label><div class="photo-upload">${icon('camera')}<input id="photo" type="file" accept="image/jpeg,image/png,image/webp" required><small>JPG, PNG or WebP. The photo, category and description are sent to Groq for a relevance check before saving.</small><img id="photo-preview" class="photo-preview" alt="Photo preview" hidden><button class="btn soft" type="button" id="check-photo">Check photo relevance</button><p id="image-check-result" class="sub" role="status" aria-live="polite"></p></div></div>`;
+}
+
+function wardField(){
+  return `<div class="field"><label for="report-ward">Ward responsible for this issue</label><select id="report-ward" required><option value="">Choose the ward where the issue is located</option>${state.wards.map(w=>`<option value="${w.id}">${esc(wardTitle(w))}</option>`).join('')}</select><small>You choose the ward. The location pin below is sent to its officer but never changes your ward selection.</small></div>`;
+}
+
+function issueLocationField(){
+  return `<div class="field"><label>Exact issue location</label><button class="btn soft" type="button" id="use-issue-gps">${icon('locate')} Use my current location</button><small>This records the issue point only. It does not choose or change the ward.</small><div class="two-col"><div class="field"><label for="issue-lat">Latitude</label><input id="issue-lat" type="number" step="any" min="-90" max="90" required></div><div class="field"><label for="issue-lng">Longitude</label><input id="issue-lng" type="number" step="any" min="-180" max="180" required></div></div><label for="issue-location-note">Nearby landmark or location details</label><input id="issue-location-note" maxlength="300" placeholder="e.g. outside the bus stop on the north side"><p class="sub" id="issue-location-status" role="status">Enter coordinates or use your device location. You can edit the coordinates if reporting remotely.</p></div>`;
+}
+
+function bindIssueLocation(){
+  const button=$('#use-issue-gps');
+  if(!button)return;
+  button.onclick=()=>{
+    if(!navigator.geolocation){$('#issue-location-status').textContent='Location is unavailable in this browser. Enter the coordinates manually.';return;}
+    button.disabled=true;$('#issue-location-status').textContent='Getting your device location…';
+    navigator.geolocation.getCurrentPosition(p=>{
+      $('#issue-lat').value=p.coords.latitude;$('#issue-lng').value=p.coords.longitude;
+      $('#issue-location-status').textContent=`Location recorded (estimated accuracy ±${Math.round(p.coords.accuracy)} m). Check the point before submitting.`;button.disabled=false;
+    },()=>{$('#issue-location-status').textContent='Location permission was denied or unavailable. Enter the issue coordinates manually.';button.disabled=false;},{enableHighAccuracy:true,timeout:15000,maximumAge:0});
+  };
 }
 
 async function readPhoto(file){
@@ -499,11 +553,57 @@ function bindPhoto(){
   const input=$('#photo');
   input.onchange=async()=>{
     try{
+      resetImageApproval();
       const image=await readPhoto(input.files[0]);
       $('#photo-preview').src=image;
       $('#photo-preview').hidden=false;
     }catch(e){input.value='';$('#photo-preview').hidden=true;errorBox(e.message);}
   };
+  const description=$('#description'),category=$('#category');
+  description?.addEventListener('input',resetImageApproval);
+  category?.addEventListener('change',resetImageApproval);
+  $('#check-photo').onclick=checkReportImage;
+  const submit=$('#report-form [type="submit"]');
+  if(submit)submit.disabled=true;
+}
+
+function resetImageApproval(){
+  const form=$('#report-form');
+  if(!form)return;
+  form.dataset.imageApproval='';
+  const submit=$('#report-form [type="submit"]');
+  if(submit)submit.disabled=true;
+  const result=$('#image-check-result');
+  if(result)result.textContent='Update the photo, category or description, then run the check again.';
+}
+
+async function checkReportImage(){
+  const button=$('#check-photo'),result=$('#image-check-result');
+  if(!button||!result)return;
+  if(!$('#report-form').reportValidity())return;
+  button.disabled=true;
+  result.textContent='Checking whether the photo matches the category and description…';
+  try{
+    const photo=await readPhoto($('#photo').files[0]);
+    const verdict=await request('report/image-check',{category:$('#category').value,description:$('#description').value,photo});
+    const submit=$('#report-form [type="submit"]');
+    if(verdict.decision==='relevant'&&verdict.imageApproval){
+      $('#report-form').dataset.imageApproval=verdict.imageApproval;
+      result.textContent=`Photo appears relevant. ${verdict.reason} Please check the preview before submitting.`;
+      submit.disabled=false;
+    }else if(verdict.decision==='unrelated'){
+      result.textContent=`This photo appears unrelated: ${verdict.reason} Choose another photo and check again.`;
+      submit.disabled=true;
+    }else{
+      result.textContent=`The photo could not be checked confidently: ${verdict.reason} Try a clearer photo or contact staff for review.`;
+      submit.disabled=true;
+    }
+  }catch(error){
+    result.textContent=`Photo check failed: ${error.message} Retry the check before submitting.`;
+    $('#report-form [type="submit"]').disabled=true;
+  }finally{
+    if(button.isConnected)button.disabled=false;
+  }
 }
 
 function reportModal(){
@@ -519,11 +619,12 @@ function reportModal(){
 
   modal('Let’s make it better.','Tell us what needs attention. Your report will be visible to the community.',`
     <form id="report-form">
-      <div class="field"><label for="title">What’s the issue?</label><input id="title" placeholder="e.g. Deep pothole near Lakeview bus stop" minlength="5" maxlength="100" required></div>
+      <div class="field"><label for="title">What’s the issue?</label><input id="title" placeholder="e.g. Deep pothole near Kavoor bus stop" minlength="5" maxlength="100" required></div>
       <div class="field"><label for="category">Category</label><select id="category" required><option value="">Select a category</option>${state.categories.map(c=>`<option>${c}</option>`).join('')}</select></div>
       <div class="field"><label for="description">A little more detail</label><textarea id="description" placeholder="Describe the issue and a nearby landmark…" required minlength="15" maxlength="2000"></textarea></div>
       ${photoField()}
-      ${gpsFields()}
+      ${wardField()}
+      ${issueLocationField()}
       <div class="modal-actions">
         <button class="btn" type="button" id="cancel-report">Cancel</button>
         <button class="btn primary" type="submit">${icon('plus')} Submit report</button>
@@ -531,7 +632,7 @@ function reportModal(){
     </form>
   `);
   bindPhoto();
-  bindGPS();
+  bindIssueLocation();
   $('#cancel-report').onclick=closeModal;
   $('#report-form').onsubmit=async e=>{
     e.preventDefault();
@@ -542,9 +643,12 @@ function reportModal(){
         title:$('#title').value,
         description:$('#description').value,
         category:$('#category').value,
-        lat:+$('#latitude').value,
-        lng:+$('#longitude').value,
-        photo:await readPhoto($('#photo').files[0])
+        ward:+$('#report-ward').value,
+        lat:+$('#issue-lat').value,
+        lng:+$('#issue-lng').value,
+        locationNote:$('#issue-location-note').value.trim(),
+        photo:await readPhoto($('#photo').files[0]),
+        imageApproval:e.target.dataset.imageApproval
       };
       const c=await request('report',data);
       await load();
@@ -572,7 +676,8 @@ async function detailModal(id){
         <div class="detail-meta"><span>${esc(c.category)}</span><span>·</span><span>${c.simulated?'Simulated report':'Citizen report'}</span></div>
         <p class="detail-copy">${esc(c.description)}</p>
         ${illustration(c)}
-        <div class="detail-meta">${icon('pin')} ${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}</div>
+        <div class="detail-meta">${icon('pin')} ${c.lat!=null&&c.lng!=null?`Issue point: <a href="https://www.google.com/maps?q=${encodeURIComponent(`${c.lat},${c.lng}`)}" target="_blank" rel="noopener">${Number(c.lat).toFixed(6)}, ${Number(c.lng).toFixed(6)} · Open map ↗</a>`:'No real issue coordinates for this simulated report'}</div>
+        ${c.locationNote?`<p class="detail-copy"><strong>Location details:</strong> ${esc(c.locationNote)}</p>`:''}
         ${c.fixNote?`<div class="evidence"><h3>Repair evidence</h3><p class="detail-copy">${esc(c.fixNote)}</p>${c.fixPhoto?`<img class="photo" src="${c.fixPhoto}" alt="Repair evidence">`:'<p class="sub">Simulated repair · no real photo provided.</p>'}</div>`:''}
       </div>
       <div>
@@ -594,6 +699,7 @@ function detailActions(c){
   if(c.status==='Closed')return `<div class="notice">${icon('shield')} Closed after the reporting citizen confirmed the fix.</div>`;
   const isOfficer = state.actor?.role === 'admin' || state.actor?.role === 'staff';
   if(isOfficer){
+    if(state.actor.ward_id == null || String(state.actor.ward_id) !== String(c.ward))return `<div class="notice">This complaint is assigned to another ward. Only its ward officer can update it.</div>`;
     if(c.status==='Reported')return `<button class="btn primary" id="start-work">Start work on this issue</button>`;
     if(c.status==='In progress')return `<button class="btn primary" id="submit-fix">${icon('camera')} Submit a completed repair</button>`;
     if(c.status==='Awaiting verification')return `<div class="notice">Waiting for the reporter to verify</div>`;
@@ -604,7 +710,7 @@ function detailActions(c){
     if(isReporter){
       const alreadyVoted = c.votes && c.votes.some(v => String(v.actor) === String(state.actor.id));
       if(alreadyVoted) return '<div class="notice">You have already submitted your decision for this repair.</div>';
-      return `<div class="notice">A repair has been submitted for your report. Did this fix the issue?</div><form id="verify-form">${gpsFields(c.ward)}<div class="modal-actions"><button class="btn danger" type="submit" name="vote" value="no">Not fixed</button><button class="btn primary" type="submit" name="vote" value="yes">${icon('check')} Confirm fixed</button></div></form>`;
+      return `<div class="notice">A repair has been submitted for your report. Did this fix the issue?</div><form id="verify-form"><div class="modal-actions"><button class="btn danger" type="submit" name="vote" value="no">Not fixed</button><button class="btn primary" type="submit" name="vote" value="yes">${icon('check')} Confirm fixed</button></div></form>`;
     }
     return `<div class="notice">Waiting for the reporter to verify</div>`;
   }
@@ -612,7 +718,6 @@ function detailActions(c){
 }
 
 function bindDetail(c){
-  bindGPS();
   if($('#choose-persona'))$('#choose-persona').onclick=()=>authModal('citizen');
   if($('#start-work'))$('#start-work').onclick=async()=>{
     try{
@@ -632,9 +737,7 @@ function bindDetail(c){
       const confirmed = e.submitter.value==='yes';
       const result=await request('verify',{
         id:c.id,
-        confirmed,
-        lat:+$('#latitude').value,
-        lng:+$('#longitude').value
+        confirmed
       });
       await load();
       shell();
@@ -677,7 +780,7 @@ function wardModal(id){
   const w=state.wards.find(w=>w.id===id);
   if(!w)return;
   const points=state.snapshots.slice(-30).map((s,i)=>({x:20+i*16,y:130-(s.scores.find(x=>x.ward===id)?.score??0),day:s.day}));
-  modal(`${w.name}, in the open.`,`Ward ${String(w.id).padStart(2,'0')} · ${w.total} reported issues`, `
+  modal(`${w.name}, in the open.`,`Ward ${w.ward_no} · ${w.total} reported issues`, `
     <div class="two-col">
       <div><p class="eyebrow">ACCOUNTABILITY SCORE</p><div class="stat-number" style="font-size:52px">${w.score}<small> / 100</small></div><p class="sub">${delta(w)>=0?'+':''}${delta(w)} points over 7 days</p></div>
       <div><p class="detail-copy">${w.closed} citizen-verified fixes<br>${w.pending} issues still open<br>${w.avgDays===null?'No closed issues yet':w.avgDays+' days average fix time'}<br>${w.rate}% of reports verified closed</p></div>
@@ -694,7 +797,7 @@ function wardModal(id){
         <text x="20" y="153" font-size="9" fill="#9aa48d">${points[0]?fmt(points[0].day+'T00:00:00Z'):'Day 1'}</text>
         <text x="455" y="153" font-size="9" fill="#9aa48d">Today</text>
       </svg>
-      <p class="sub">Historical trends snapshot daily scores calculated with the weighted scoring formula.</p>
+      <p class="sub">Historical trends show daily accountability scores.</p>
     </div>
     ${w.liveScore!==w.score?`<p class="pending-note">Current live metrics calculate to ${w.liveScore}. The public score updates nightly.</p>`:''}
     <div class="modal-actions"><button class="btn primary" id="ward-issues">Explore ${w.name} issues ${icon('arrow')}</button></div>

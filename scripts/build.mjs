@@ -2,7 +2,7 @@ import {readFile,mkdir,writeFile,cp} from 'node:fs/promises';
 const domain=await readFile('src/domain.mjs','utf8');
 const api=(await readFile('src/api.mjs','utf8')).replace(/^import .*?from '\.\/domain\.mjs';\r?\n/,'');
 const assets={};
-for(const [route,file,mime] of [['/','index.html','text/html; charset=utf-8'],['/style.css','style.css','text/css; charset=utf-8'],['/app.js','app.js','text/javascript; charset=utf-8'],['/favicon.svg','favicon.svg','image/svg+xml']])assets[route]={body:await readFile('public/'+file,'utf8'),mime};
+for(const [route,file,mime] of [['/','index.html','text/html; charset=utf-8'],['/style.css','style.css','text/css; charset=utf-8'],['/app.js','app.js','text/javascript; charset=utf-8'],['/favicon.svg','favicon.svg','image/svg+xml'],['/mangaluru-5-wards.geojson','mangaluru-5-wards.geojson','application/geo+json; charset=utf-8']])assets[route]={body:await readFile('public/'+file,'utf8'),mime};
 const worker=`${domain}\n${api}\nconst ASSETS=${JSON.stringify(assets)};
 function repository(env){if(!env.DB)throw new Error('D1 DB binding is missing.');return {
  init:async body=>env.DB.prepare('INSERT OR IGNORE INTO civic_state (id,body) VALUES (1,?)').bind(body).run(),

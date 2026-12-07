@@ -45,7 +45,8 @@ const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
   '/style.css': ['style.css', 'text/css; charset=utf-8'],
-  '/favicon.svg': ['favicon.svg', 'image/svg+xml']
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/mangaluru-5-wards.geojson': ['mangaluru-5-wards.geojson', 'application/geo+json; charset=utf-8']
 };
 
 const server = http.createServer(async (req, res) => {

@@ -1,46 +1,49 @@
 # CivicTrack
 
-A working responsive prototype for a fictional city, Navanagar. Built with vanilla JavaScript, CSS, a Node 24 server and SQLite, with no package dependencies.
+CivicTrack is a responsive civic issue reporting and accountability prototype configured for five selected Mangaluru wards. It uses the supplied GeoJSON outlines and may retain simulated sample records for demonstration, but simulated records are hidden from the public complaint list and excluded from scores and trends. New citizen reports drive the current displayed counts and scores. The app is not connected to Mangaluru City Corporation.
+
+The website opens on a public welcome page with the CivicTrack tagline and Mangaluru, Karnataka label. **Explore Mangaluru** opens a focused, full-screen city map; **View ward leaderboard** opens a focused leaderboard. These views hide the dashboard sidebars and have a **← Welcome** control. **Sign in** offers Citizen and Ward Authority choices; these labels use the existing citizen and officer authentication flows. The Overview and role-specific dashboard navigation remain available in the signed-in app. The welcome page's two destination buttons use the title's dark green, while the account choices use the title-dot light green.
+
+## The five wards
+
+| Internal app ID | Official ward number | Display name |
+|---:|---:|---|
+| 1 | 1 | Surathkal (West) |
+| 2 | 18 | Kavoor |
+| 3 | 31 | Bejai |
+| 4 | 48 | Kankanady-Valencia |
+| 5 | 56 | Mangaladevi |
+
+`public/mangaluru-5-wards.geojson` is the boundary file supplied for this project. The map joins the boundary feature to a ward by its `wardcode`; ward 48 is displayed as Kankanady-Valencia as requested. Ward selection is manual. The location button captures an incident point for the selected officer and never changes the selected ward. Coordinates can also be entered by hand.
 
 ## Run locally
 
 ```sh
+npm install
 npm start
 ```
 
-Open http://localhost:3000. Node.js 24 or later is required. Data persists in `data/civictrack.sqlite`; restart the server without losing reports or votes. Set `PORT` to choose another port. The server binds to the local machine only.
+Open <http://localhost:3000>. Node.js 24 or later is required. Without `DATABASE_URL`, the app uses local SQLite at `data/civictrack.sqlite`. With `DATABASE_URL`, it uses Supabase-hosted PostgreSQL. Photos are stored in Supabase Storage in the hosted database setup, and in the app's local state/database in demo mode. The app does not require ChatGPT sign-in.
 
-## Try the complete workflow
+## Supabase setup or upgrade
 
-1. Use the identity menu in the upper right to select Maya Rao.
-2. Select **Report an issue**. Supply a title, category, description and photo. Choose a fictional ward center for simulated GPS, or use browser GPS (real locations outside Navanagar are rejected).
-3. Switch to **Ward officer** and open **Ward officer demo**. Open the new report, start work, then submit a repair note and photo.
-4. Switch to **Arjun Mehta**, open **Verify a fix**, review the repair, choose that ward's demo location and confirm it.
-5. Switch to **Sana Khan** and confirm the same fix. The complaint now closes. A rejection instead returns it to In progress, clears current-round votes, and leaves the history intact.
-6. View its hash-chained history. Use **How it works → Check the status log** to verify the entire chain.
-7. As the officer, **Recalculate today's scores**, then view the public leaderboard and trends.
+For a new Supabase database, run `supabase/migrations/20261117_init.sql` in the Supabase SQL Editor. To update an existing CivicTrack database, run **only** `supabase/migrations/20261205_mangaluru_five_wards.sql`. This is an additive/update migration: it keeps complaint, user, verification and status history rows; keeps existing officer account credentials and IDs; and hides any extra historic wards instead of deleting them. It clears coordinates only from records marked as simulated.
 
-Guests can browse the map, complaints, ward rankings and score trends without a demo identity. Server-side rules require two different nearby citizens within 500 meters, prevent self-verification and duplicate voting, and prevent staff from closing complaints. GPS inputs and identities are intentionally simulated and spoofable in this prototype; this is not production authentication or proof of physical presence.
+After the migration, confirm that there is one existing ward officer for each internal ward ID 1–5. The app keeps the existing officer account and password for each ward and labels the account for its new ward. Officers can only change complaints assigned to their ward. Do not run `npm run seed` against a database with data you need: that demo seed script truncates existing records before inserting sample data.
 
-## Scoring
+## Reports and repair verification
 
-Each ward's score is rounded to the nearest integer:
+Citizens choose a ward from the five options. The report's incident coordinates and optional landmark details are sent to that ward's officer, but coordinates do not auto-assign or override the ward. A report cannot be closed by an officer: only its original reporter can confirm the repair or send it back for more work. Status changes remain in the hash-chained audit log.
 
-`60 × closed / all + 25 × closed within 7 days / all + 15 × closed / (closed + awaiting verification)`
+Guests and citizens can browse all live complaints and their status history. A signed-in ward officer receives complaint and audit details for their assigned ward only; the map and leaderboard remain citywide. The navigation has no separate “How it works” page, and the report button appears only on Overview. The leaderboard displays current scores without the scoring formula.
 
-An empty ward scores 0. Verification is required for all closures. Counts in the dashboard reflect current data; public scores are the most recent daily snapshot. The officer can explicitly recalculate the current day's snapshot for demos.
+The public map, leaderboard and score trends show the five selected wards. The nightly score calculation runs in the local server process and catches up when the server restarts. A hosted deployment needs a configured scheduled trigger for unattended nightly scoring.
 
-The local server checks every 30 seconds and recalculates after midnight Asia/Kolkata even with no browser open. On restart it catches up to today's date; missed historical days are not fabricated. A Cloudflare Worker build provides a `scheduled` handler, but Sites does not configure a cron trigger in this project: the hosted app catches up on visits. Unattended hosted scoring requires a separately configured scheduled trigger. The first 29 days of seed trends are explicitly labeled simulated.
-
-## Verification and storage
+## Checks
 
 ```sh
 npm test
 npm run build
 ```
 
-Tests exercise the full complaint lifecycle, illegal transitions, proximity, self-voting, duplicates, rejection, tamper detection, IST scheduling, public access, and concurrent writes. `npm run build` creates a self-contained Worker ESM in `dist/server/index.js`. Hosted structured data uses a D1 binding called `DB` and schema migrations in `drizzle/`; local data uses SQLite with the same schema. Optimistic compare-and-swap writes prevent concurrent requests from dropping updates.
-
-Photos are resized by the browser and stored with the report in the database for this small prototype, with a 700 KB approximate photo limit. They are public evidence: don't upload sensitive personal information. Production would use object storage, verified accounts, role authorization, rate limits, independently anchored audit checkpoints, and stronger location verification. The hash chain detects inconsistent edits but cannot prevent an administrator from replacing and rehashing the whole database.
-
-The illustrated map is an original SVG schematic with selectable wards, not real GIS boundaries. All 96 initial complaints and historical scores are fictional. No municipal integrations, ML, blockchain, native app, push notifications, payments, or multilingual features are included.
+The build embeds the app and supplied ward GeoJSON in the Cloudflare Worker output under `dist/`. No real city service integration is configured.

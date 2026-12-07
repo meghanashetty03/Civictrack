@@ -103,7 +103,7 @@ export async function recalculateAllWardScores({ date = new Date(), actorId = 's
   const dayStr = new Date(+date + 19800000).toISOString().slice(0, 10); // India time day key
 
   // Fetch all wards
-  const wardsRes = await query('SELECT id, name, short_code, lat, lng, color FROM wards ORDER BY id ASC');
+  const wardsRes = await query('SELECT id, ward_no, name, short_code, lat, lng, color FROM wards WHERE active = TRUE ORDER BY id ASC');
   const wards = wardsRes.rows;
 
   const results = [];
@@ -111,7 +111,7 @@ export async function recalculateAllWardScores({ date = new Date(), actorId = 's
   for (const ward of wards) {
     // Fetch complaints for this ward
     const complaintsRes = await query(
-      'SELECT id, status, created_at, closed_at, round FROM complaints WHERE ward_id = $1',
+      'SELECT id, status, created_at, closed_at, round FROM complaints WHERE ward_id = $1 AND simulated IS NOT TRUE',
       [ward.id]
     );
 
@@ -120,7 +120,7 @@ export async function recalculateAllWardScores({ date = new Date(), actorId = 's
       `SELECT v.complaint_id, v.confirmed 
        FROM verifications v
        JOIN complaints c ON v.complaint_id = c.id
-       WHERE c.ward_id = $1`,
+       WHERE c.ward_id = $1 AND c.simulated IS NOT TRUE`,
       [ward.id]
     );
 
